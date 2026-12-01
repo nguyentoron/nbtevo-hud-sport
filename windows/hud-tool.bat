@@ -24,6 +24,8 @@ echo  10. Xem du lieu ap suat lop iDrive dang gui (sau khi cai app va khoi dong 
 echo  11. Doc du lieu lop tu xe (MOST 05.00, chi doc, ~30 giay)
 echo  12. Doc nhanh AP SUAT + NHIET DO LOP (5 giay; chay sau khi xe vua di)
 echo  13. Xem thu MAN HINH AP SUAT LOP tren HUD (so gia, 30 giay)
+echo  14. Ghi tin MOST cua DONG HO trong 90 giay (chi doc). Trong luc do: doi HUD
+echo        Tieu chuan / M View vai lan, doi Comfort/Sport/Sport+, roi gui file ket qua
 echo   0. Thoat
 echo ============================================================
 set C=
@@ -41,6 +43,7 @@ if "%C%"=="10" set CMD=extra& goto go2
 if "%C%"=="11" set CMD=rdc& goto go
 if "%C%"=="12" set CMD=tyre& goto go
 if "%C%"=="13" set CMD=tyredemo 30& goto go
+if "%C%"=="14" set CMD=trace 90& goto go
 if "%C%"=="0" goto :eof
 goto menu
 :one
