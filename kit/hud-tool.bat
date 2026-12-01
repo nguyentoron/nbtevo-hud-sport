@@ -56,14 +56,14 @@ if "%C%"=="0" goto :eof
 goto menu
 :kv
 set Z=
-set /p Z=Cap vung (Enter = 19,20; thu them 16,19 hoac 16,20): 
-if "%Z%"=="" set Z=19,20
+set /p Z=Cap vung (Enter = 19,20 + khung 16): 
+if "%Z%"=="" set Z=19,20,16
 set CMD=kombidemo %Z% 40
 goto go
 :kt
 set Z=
-set /p Z=Cap vung (Enter = 19,20; thu them 16,19 hoac 16,20): 
-if "%Z%"=="" set Z=19,20
+set /p Z=Cap vung (Enter = 19,20 + khung 16): 
+if "%Z%"=="" set Z=19,20,16
 set CMD=kombityre %Z% 40
 goto go
 :one

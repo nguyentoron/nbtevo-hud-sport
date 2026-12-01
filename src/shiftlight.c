@@ -202,6 +202,7 @@ static struct kc_rec g_kc[KC_N];
 static volatile u32 g_kc_w, g_kc_done, g_kc_lost;
 static volatile int g_kc_on;
 static const char *g_dir;
+static u16 g_frame2; /* SP_BUFS' third number: another layout's frame to show (0: none) */
 
 static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now);
 static u16 g_self;
@@ -1990,6 +1991,8 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         hud_vis(&H.c[H.n++], HUD_LANE_A, 1);
     }
     hud_vis(&H.c[H.n++], HUD_FRAME, 1);
+    if (g_frame2)
+        hud_vis(&H.c[H.n++], g_frame2, 1); /* the other layout's frame (SP_BUFS a,b,frame) */
     if (K.text_rpm) {
         sp_text(&H.c[H.n++], HUD_DIST, "");
         hud_vis(&H.c[H.n++], HUD_DIST, 1);
@@ -2304,14 +2307,23 @@ static int run_sport(void)
                 q++;
             while (*q >= '0' && *q <= '9')
                 c = c * 10 + (u32)(*q++ - '0');
+            if (*q == ',') { /* a third number: that layout's frame, made visible too (e.g. 16 for 19,20) */
+                u32 f = 0;
+                q++;
+                while (*q >= '0' && *q <= '9')
+                    f = f * 10 + (u32)(*q++ - '0');
+                if (f >= 1 && f <= 0x40)
+                    g_frame2 = (u16)f;
+            }
             if (a < 5 || c < 5 || a > 0x40 || c > 0x40 || a == c) {
                 out("shiftlight: SP_BUFS must be two different surfaces 5..64, e.g. 16,19\n");
                 return 2;
             }
             g_buf_a = (u16)(a < c ? a : c); /* hud_call_ok wants the lower one as A */
             g_buf_b = (u16)(a < c ? c : a);
-            g_hud_max = g_buf_b;
-            OUTF("shiftlight: drawing into surfaces %u and %u instead of 5 and 6\n", g_buf_a, g_buf_b);
+            g_hud_max = g_buf_b > g_frame2 ? g_buf_b : g_frame2;
+            OUTF("shiftlight: drawing into surfaces %u and %u instead of 5 and 6, frame %u shown\n", g_buf_a, g_buf_b,
+                 g_frame2 ? g_frame2 : 1);
         }
     }
     if (g_bad_env)

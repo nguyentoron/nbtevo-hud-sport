@@ -166,8 +166,8 @@ list)  run sport SP_PROBE=1 SP_BIGTEXT=1 SP_HANDLES=11,13,14,15,22 SP_EACH=${2:-
 scan)  run sport SP_SCAN=1 ;;
 clear) run clear ;;
 trace) run trace SL_SECONDS=${2:-60} SL_RPM=0 ;;
-kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20} SL_SECONDS=${3:-40} ;;
-kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20} SL_SECONDS=${3:-40} ;;
+kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
+kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 kombilog)
   for f in $P/kombi-log.old.txt $P/kombi-log.txt; do
     echo "== $f ($( [ -f $f ] && wc -l < $f || echo 0) lines)"; cat $f 2>/dev/null
