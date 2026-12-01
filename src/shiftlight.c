@@ -122,12 +122,17 @@ static void *stdin_thread(void *arg)
     return 0;
 }
 
+static void kc_flush(void);
+
 /* a DSI send has no timeout: never hang on the head unit */
 static void *watchdog(void *arg)
 {
     (void)arg;
+    u32 k = 0;
     for (;;) {
         usleep(250000);
+        if (++k % 8 == 0)
+            kc_flush();
         if (us_since(g_alive_us, now_us()) > 20000000u) {
             out("shiftlight: watchdog: no progress for 20 s, exiting. If a bar stays on the HUD: SL_MODE=clear\n");
             _exit(3);
@@ -176,6 +181,113 @@ static void trace_push(const struct dsi_msg *m)
     r->n = (u8)k;
     SL_BARRIER();
     g_tr_w++;
+}
+
+/* ---- the cluster log (service and sport runs): every MOST message from or to the cluster (device 0x0101: 82.00 HUD,
+   E0.00 its own block, 06.60) and every 82.xx / E0.xx call, kept on the DSI thread and appended to <SL_DIR>/kombi-log.txt
+   by the watchdog thread every 2 s. To learn, with no extra test, how the navigation sets up the HUD's surfaces
+   (82 200 CreateInstance / 22B FrameAddItem, at HMI start) and what the head unit and the cluster send when the HUD
+   view (standard / M View) or the drive mode changes. Our own drawing calls (82 201..22A, C03..C0A) are left out. The
+   previous run's log becomes kombi-log.old.txt. Read-only: nothing is sent for it. */
+#define KC_N 2048
+#define KC_P 64
+struct kc_rec {
+    u32 t_us, len;
+    u16 tgt, src, fkt;
+    u8 fb, inst, op, n;
+    u8 p[KC_P];
+};
+static struct kc_rec g_kc[KC_N];
+static volatile u32 g_kc_w, g_kc_done, g_kc_lost;
+static volatile int g_kc_on;
+static const char *g_dir;
+
+static int kc_wanted(const struct dsi_msg *m)
+{
+    if (m->fb == 0x82 && ((m->fkt >= 0x201 && m->fkt <= 0x22A) || (m->fkt >= 0xC03 && m->fkt <= 0xC0A)))
+        return 0;
+    return m->src == 0x0101 || m->tgt == 0x0101 || m->fb == 0x82 || m->fb == 0xE0;
+}
+
+static void kc_push(const struct dsi_msg *m)
+{
+    struct kc_rec *r;
+    u32 i, k;
+    if (g_kc_w >= KC_N) {
+        g_kc_lost++;
+        return;
+    }
+    r = &g_kc[g_kc_w];
+    r->t_us = m->t_us;
+    r->len = m->len;
+    r->tgt = m->tgt;
+    r->src = m->src;
+    r->fkt = m->fkt;
+    r->fb = m->fb;
+    r->inst = m->inst;
+    r->op = m->op;
+    k = m->len < KC_P ? m->len : KC_P;
+    for (i = 0; i < k; i++)
+        r->p[i] = m->p[i];
+    r->n = (u8)k;
+    SL_BARRIER();
+    g_kc_w++;
+}
+
+/* the records not yet in the file, appended (watchdog thread) */
+static void kc_flush(void)
+{
+    char path[200], b[64 + 2 * KC_P + 8];
+    u32 w = g_kc_w, i, j;
+    int fd, n;
+    if (!g_kc_on || !g_dir || g_kc_done >= w)
+        return;
+    snprintf(path, sizeof path, "%s/kombi-log.txt", g_dir);
+    fd = open(path, QNX_O_WRONLY | QNX_O_CREAT | QNX_O_APPEND, 0666);
+    if (fd < 0)
+        return;
+    for (i = g_kc_done; i < w; i++) {
+        const struct kc_rec *r = &g_kc[i];
+        n = snprintf(b, 64, "%9u.%03u  %04x>%04x  %02x.%02x  %03x op %x  n%u  ", r->t_us / 1000000u,
+                     r->t_us / 1000u % 1000u, r->src, r->tgt, r->fb, r->inst, r->fkt, r->op, r->len);
+        if (n < 0 || n > 63)
+            n = 63;
+        for (j = 0; j < r->n; j++)
+            n += snprintf(b + n, 3, "%02x", r->p[j]);
+        if (r->len > r->n)
+            b[n++] = '+';
+        b[n++] = '\n';
+        write(fd, b, (unsigned long)n);
+    }
+    if (w >= KC_N && g_kc_done < KC_N) {
+        n = snprintf(b, sizeof b, "kombi-log full (%u records); later ones not kept\n", KC_N);
+        write(fd, b, (unsigned long)n);
+    }
+    close(fd);
+    g_kc_done = w;
+}
+
+/* start the cluster log: the last one is kept as kombi-log.old.txt */
+static void kc_start(const char *why)
+{
+    char a[200], o[200], b[160];
+    int fd, n;
+    if (!g_dir)
+        return;
+    snprintf(a, sizeof a, "%s/kombi-log.txt", g_dir);
+    snprintf(o, sizeof o, "%s/kombi-log.old.txt", g_dir);
+    unlink(o);
+    rename(a, o);
+    fd = open(a, QNX_O_WRONLY | QNX_O_CREAT | QNX_O_TRUNC, 0666);
+    if (fd >= 0) {
+        n = snprintf(b, sizeof b, "kombi-log (%s), clock %u s: time  src>tgt  fblock.inst  fkt op  len  data\n", why,
+                     now_us() / 1000000u);
+        write(fd, b, (unsigned long)n);
+        close(fd);
+    }
+    g_kc_w = g_kc_done = g_kc_lost = 0;
+    SL_BARRIER();
+    g_kc_on = 1;
 }
 
 /* ---- HUD calls (main thread) and their answers (DSI thread) ------------------------------------------------------- */
@@ -259,6 +371,8 @@ static void on_msg(const struct dsi_msg *m)
     int normal = m->kind == 2 && !(m->flags >= 4 && m->flags <= 9); /* not the send status of a message of ours */
     if (g_trace_on)
         trace_push(m);
+    if (g_kc_on && kc_wanted(m))
+        kc_push(m);
     /* day/night as the HMI tells CarPlay (24.70 CD7, 00 day, 01 night) and as the vehicle sends it (05.00 C31) */
     if ((m->fb == 0x24 && m->inst == 0x70 && m->fkt == 0xCD7) || (m->fb == 0x05 && m->fkt == 0xC31))
         g_dn_seen++;
@@ -2599,6 +2713,7 @@ static int run_service(void)
         return 0;
     }
     dsi_set_listen_all(1); /* the broadcasts and the other clients' HUD calls */
+    kc_start("service");
     if (start_client(1) != 0) {
         unlink(SLP_PID);
         return 10;
@@ -2684,6 +2799,7 @@ static int run_service(void)
     snprintf(b, sizeof b, "service end (%d), %u stage changes, %u idle redraws, cluster answers %u, errors %u", rc, changes,
              g_redraws, g_answers, g_errors);
     svc_event(b);
+    kc_flush();
     dsi_stop();
     unlink(SLP_PID);
     return rc;
