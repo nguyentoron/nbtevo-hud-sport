@@ -1,0 +1,5 @@
+out/
+*-result.txt
+install-log.txt
+install-remote.txt
+ssh-debug.log
