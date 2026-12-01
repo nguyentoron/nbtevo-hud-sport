@@ -1,66 +1,86 @@
-# Sport HUD + áp suất lốp cho BMW F30 (NBT Evo ID6, HUD gốc)
+# Sport HUD + tyre pressures for the BMW F30 (NBT Evo ID6, factory HUD)
 
-Vẽ lên **HUD gốc** của BMW F30 có màn hình NBT Evo (iDrive 6):
+Draws on the **factory head-up display** of a BMW F30 with an NBT Evo head unit (iDrive 6):
 
-- **Màn hình vòng tua:** đường cong vòng tua kiểu BMW (0 → 6, đoạn cuối màu cam) và chữ số to ở giữa.
-- **Màn hình lốp:** áp suất (to) và nhiệt độ của 4 bánh, bánh non hơi chuyển màu cam.
-- **Chọn màn hình trong iDrive:** My Vehicle → Shift Light → `HUD: Vong tua` hoặc `HUD: Ap suat lop`.
-  Nếu chưa chọn, chương trình tự hiện màn hình lốp khi xe dừng trên 5 giây.
+- **Rev screen:** a BMW-style rev curve (0 → 6, the last part orange) and a big gear digit in the middle.
+- **Tyre screen:** pressure (big) and temperature of all four tyres; a low tyre turns orange.
+- **Screen choice in iDrive:** My Vehicle → Shift Light → `HUD: Vong tua` (revs) or `HUD: Ap suat lop` (tyres).
+  Without a choice the tyre screen shows by itself after the car has stood still for 5 s.
+- **Cluster screen:** while the HUD shows BMW's own M View, the cluster moves the picture down to its own screen
+  (176 × 126); the app notices within 3 s and redraws the screens to fit it (not yet confirmed in the car).
 
-![HUD trên F30 (mô phỏng, viền đỏ = vùng HUD thật sự hiện)](docs/images/hud-f30.png)
+![HUD on the F30 (simulation; red outline = the part of the HUD that really shows)](docs/images/hud-f30.png)
 
-Fork của [jdog-35/nbtevo-hud-shiftlight](https://github.com/jdog-35/nbtevo-hud-shiftlight); dựa trên nghiên cứu của
-st1ng (nbtevo-carplay-advanced), NBT-AAD và ID6 Apps (xem `NOTICE`). Dự án cá nhân, phi thương mại.
+A fork of [jdog-35/nbtevo-hud-shiftlight](https://github.com/jdog-35/nbtevo-hud-shiftlight), built on the research of
+st1ng (nbtevo-carplay-advanced), NBT-AAD and ID6 Apps (see `NOTICE`). A personal, non-commercial project.
 
-> ⚠️ Thử khi **đỗ xe**. Luôn giữ được SSH và `uninstall-app.bat` để gỡ.
+> ⚠️ Test while **parked**. Always keep SSH access and `uninstall-app.bat` at hand to remove it.
 
-## Cài đặt (Windows)
+## How it works
 
-Cần: cáp ENET, SSH đã bật trên head unit (mật khẩu root `ts&SK412`), máy Windows có `ssh`.
+The head unit does not send video to the HUD. The instrument cluster (KOMBI) draws the HUD picture and sends it to the
+HUD over LVDS; the head unit tells the cluster what to draw over MOST, through the cluster's **HUDTerminal**
+(FBlock 0x82, instance 0, at device 0x0101), the same way the BMW navigation draws its turn arrows. The app's worker
+runs on the head unit (QNX), opens its own client of the head unit's MOST service (DSI) and draws with vector calls:
+fill colour (0x21B), polygons (0x21D), text (0x210), clear (0x220), visibility (0x204) and double-buffer switching
+(0x20E). It steps aside while the BMW navigation or a CarPlay route uses the HUD.
 
-1. Tải repo, mở thư mục **`kit/`** (đã có sẵn file build trong `kit/files/`).
-2. Chạy **`install.bat`** – chép file lên xe (`/var/opt/hudsport`).
-3. Chạy **`install-app.bat`** – cài app vào iDrive (My Vehicle → Shift Light).
-4. **Khởi động lại iDrive** (giữ nút nguồn ở núm âm lượng ~25 giây).
+## Install (Windows)
 
-Gỡ: `uninstall-app.bat` rồi khởi động lại iDrive.
+You need: an ENET cable, SSH enabled on the head unit (root password `ts&SK412`), and Windows with `ssh`.
 
-## Công cụ `hud-tool.bat`
+1. Download the repository and open the **`kit/`** folder (the built files are already in `kit/files/`).
+2. Run **`install.bat`**: copies the files to the car (`/var/opt/hudsport`).
+3. Run **`install-app.bat`**: installs (or updates) the app in iDrive (My Vehicle → Shift Light), keeping your settings.
+   Every update needs this step too: `install.bat` alone does not replace the running app.
+4. **Restart iDrive** (hold the volume knob's power button for about 25 s).
 
-| Mục | Việc |
+Remove: `uninstall-app.bat`, then restart iDrive.
+
+## The `hud-tool.bat` tool
+
+| Item | What it does |
 |---|---|
-| 1 | Đo kích thước mọi vùng HUD (không vẽ) |
-| 2 / 3 | Hiện lần lượt / một vùng hình (khung viền + số vạch) |
-| 4 | Hiện chữ vào vùng chữ 2, 3, 4 |
-| 5 / 6 | Xóa HUD / bật lại HUD thể thao |
-| 7 | Thử 16 màu (tìm màu trắng / trong suốt ngày, đêm) |
-| 8 | Theo dõi kích thước vùng khi mở danh sách bài hát |
-| 9 / 10 | Tìm tên dữ liệu CDS / xem dữ liệu app nhận |
-| 11 | Hỏi xe tất cả chức năng 05.00 C00..C3F (chỉ đọc) |
-| 12 | Đọc nhanh áp suất + nhiệt độ lốp (05.00 C02 / C09) |
-| 13 | Xem thử màn hình lốp với số giả (30 giây) |
+| 1 | Measure the size of every HUD surface (draws nothing) |
+| 2 / 3 | Show the picture surfaces in turn / one of them (outline + numbered bars) |
+| 4 | Show text in text surface 2, 3 or 4 |
+| 5 / 6 | Clear the HUD / turn the sport HUD back on |
+| 7 | Try 16 colours (find white / transparent by day and night) |
+| 8 | Watch the surface sizes while the music list is opened |
+| 9 / 10 | Search for CDS data names / show the data the app receives |
+| 11 | Ask the car for every 05.00 function C00..C3F (read-only) |
+| 12 | Quick read of tyre pressure + temperature (05.00 C02 / C09) |
+| 13 | Preview the tyre screen with made-up numbers (30 s) |
+| 14 | Record the cluster's MOST messages for 90 s (read-only) |
+| 15 | Get the cluster log the app keeps by itself (`kombi-log.txt`) |
+| 16 / 17 | Draw the rev / tyre screen into the second set of surfaces (19/20 + frame 16, 250 × 116) |
+| 18 | Restart iDrive and turn the sport HUD on |
 
-Kết quả lưu vào `hud-tool-result.txt` cạnh file bat.
+Results are appended to `hud-tool-result.txt` next to the bat file.
 
-## Những gì đã đo được trên F30 (xem `docs/F30-NOTES.md`)
+## Measured on the F30 (see `docs/F30-NOTES.md`)
 
-- Chỉ **khung hình 120 × 72** (HUDTerminal 82/00, handle 5/6) hiện lên kính; phần hiện được là **hình thang**
-  (~x 16..90 ở trên, 2..100 ở dưới). Các vùng 250 × 116 nhận lệnh nhưng không hiện.
-- Vùng chữ của đồng hồ: 2 (dòng to trên km/h, ~15–20 ký tự), 3 (vài ký tự), 4 (2 ký tự); chỉ ASCII.
-- Lốp: `05.00 C02` và `05.00 C09` trả 4 × u16 (FL FR RL RR), `FFFE` = chưa có số. C09 = nhiệt độ (raw − 40 °C,
-  theo A90). C02 được giả định là áp suất bar × 100 – **cần xác nhận với màn hình iDrive khi xe vừa chạy**
-  (tỉ lệ chỉnh bằng `sport.sh set tyrescale <div> <warn>`).
-- Màu: ban đêm palette đổi (trắng 6 → cam, "đen" 7 có thể hiện sáng) – chương trình vẽ lại toàn khung khi đổi số
-  thay vì che bằng ô đen.
+- Only the **120 × 72 picture** (HUDTerminal 82/00, handles 5/6) shows on the windscreen, and the visible part is a
+  **trapezoid** (about x 16..90 at the top, 2..100 at the bottom). There is no 82/02 instance on this car.
+- The same picture measures **176 × 126** while the HUD shows M View: the cluster then shows it on its own screen.
+- A second set of surfaces (frame 16, texts 17/18, pictures 19/20, 250 × 116) exists at times; where it shows is not
+  known yet.
+- Cluster text surfaces: 2 (big line above the km/h, ~15–20 characters), 3 (a few characters), 4 (2 characters);
+  ASCII only.
+- Tyres: `05.00 C02` and `05.00 C09` answer 4 × u16 (FL FR RL RR), `FFFE` = no value yet. C09 = temperature
+  (raw − 40 °C, as on the A90). C02 is assumed to be pressure in bar × 100 – **still to be confirmed against the
+  iDrive tyre screen right after a drive** (scale set with `sport.sh set tyrescale <div> <warn>`).
+- Colours: at night the palette changes (white 6 → orange, "black" 7 may show light), so the app redraws the whole
+  picture on a gear change instead of masking with black.
 
-## Build từ mã nguồn (Linux/Mac)
+## Build from source (Linux/Mac)
 
 ```
-./build.sh          # clang + ld.lld, không cần QNX SDK; chạy cả test trên máy
+./build.sh          # clang + ld.lld, no QNX SDK needed; also runs the tests on the computer
 cp out/libshiftlight.so kit/files/hudsport-worker.so
 cp out/plugin/* kit/files/ ; cp headunit/sport.sh kit/files/
 ```
 
-## Giấy phép
+## Licence
 
-MIT, trừ `src/slplugin.cpp` (PolyForm Noncommercial 1.0.0) – chi tiết trong `NOTICE`.
+MIT, except `src/slplugin.cpp` (PolyForm Noncommercial 1.0.0) – details in `NOTICE`.

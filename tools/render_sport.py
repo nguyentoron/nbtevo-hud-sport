@@ -34,7 +34,7 @@ for i, (label, shapes, tx, lanes) in enumerate(snaps):
     out.append(f'<rect x="{14*S}" y="0" width="{84*S}" height="{64*S}" fill="none" stroke="#3a6" stroke-dasharray="4 4"/><polygon points="{14*S},{64*S} {108*S},{64*S} {96*S},0" fill="none"/>')
     for c, pts in shapes:
         out.append(f'<polygon points="{" ".join(f"{x*S},{y*S}" for x, y in pts)}" fill="{COL.get(c, "#f0f")}"/>')
-    if tx.get(3) or tx.get(2): out.append(f'<text x="{56*S}" y="{45*S}" fill="#f2f2f2" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="{9*S}">{tx.get(3) or tx.get(2)}</text><text x="{56*S}" y="{53*S}" fill="#6a8" font-size="13" font-family="sans-serif">(ô chữ HUD: vị trí thật do đồng hồ quyết định)</text>')
+    if tx.get(3) or tx.get(2): out.append(f'<text x="{56*S}" y="{45*S}" fill="#f2f2f2" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="{9*S}">{tx.get(3) or tx.get(2)}</text><text x="{56*S}" y="{53*S}" fill="#6a8" font-size="13" font-family="sans-serif">(HUD text: the cluster decides where it really goes)</text>')
     if lanes:   # the lane layer (184 x 17): where it shows on the HUD is not known; drawn above the picture here
         out.append(f'<g transform="translate({-58*S},{-20*S})"><rect width="{184*S}" height="{17*S}" fill="#000" stroke="#a66" stroke-dasharray="4 4"/>')
         for c, pts in lanes:

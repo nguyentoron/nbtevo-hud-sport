@@ -8,32 +8,32 @@ set OUT=%~dp0hud-tool-result.txt
 :menu
 cls
 echo ============================================================
-echo   CONG CU KIEM TRA CAC VUNG HIEN THI TREN HUD  (mat khau: ts^&SK412)
+echo   HUD TOOL: CHECK THE HUD / CLUSTER SURFACES  (password: ts^&SK412)
 echo ============================================================
-echo   1. Do kich thuoc tat ca cac vung (khong ve gi, ~15 giay)
-echo   2. Hien LAN LUOT 9 vung hinh: 16,19,20 (250x116), 5, 9, 13, 22, 23, 12 - moi vung 8 giay
-echo        moi vung = khung vien + o vuong + so vach = thu tu vung
-echo   3. Hien MOT vung theo so (vd 16, 19, 20, 5, 9, 13, 22, 23) trong 20 giay
-echo   4. Hien CHU vao vung chu 2, 3 hoac 4 trong 20 giay
-echo   5. Xoa sach HUD
-echo   6. Bat lai HUD the thao (sau khi kiem tra xong)
-echo  18. KHOI DONG LAI iDrive + bat HUD (khi HUD mat, so 6 khong an; man hinh tat ~1 phut)
-echo   7. Thu 16 mau (dong chu ghi MAU so; ghi lai so nao KHONG hien khoi nao, so nao trang)
-echo   8. Theo doi 40 giay: trong luc do MO DANH SACH BAI HAT tren HUD vai lan (nut cuon vo lang)
-echo   9. Tim ten du lieu AP SUAT LOP trong iDrive (vai phut, khong ve gi)
-echo  10. Xem du lieu ap suat lop iDrive dang gui (sau khi cai app va khoi dong lai iDrive)
-echo  11. Doc du lieu lop tu xe (MOST 05.00, chi doc, ~30 giay)
-echo  12. Doc nhanh AP SUAT + NHIET DO LOP (5 giay; chay sau khi xe vua di)
-echo  13. Xem thu MAN HINH AP SUAT LOP tren HUD (so gia, 30 giay)
-echo  14. Ghi tin MOST cua DONG HO trong 90 giay (chi doc). Trong luc do: doi HUD
-echo        Tieu chuan / M View vai lan, doi Comfort/Sport/Sport+, roi gui file ket qua
-echo  15. Lay LOG DONG HO tu ghi (khong can lam gi them, chi doc)
-echo  16. Ve VONG TUA (so gia) vao vung lon 250x116 - NHIN MAN HINH DONG HO va HUD, 40 giay
-echo  17. Ve AP SUAT LOP (so gia) vao vung lon 250x116 - NHIN MAN HINH DONG HO va HUD, 40 giay
-echo   0. Thoat
+echo   1. Measure the size of every surface (draws nothing, ~15 s)
+echo   2. Show 9 picture surfaces IN TURN: 16,19,20 (250x116), 5, 9, 13, 22, 23, 12 - 8 s each
+echo        each = outline + square + bars, the number of bars = its place in the list
+echo   3. Show ONE surface by number (e.g. 16, 19, 20, 5, 9, 13, 22, 23) for 20 s
+echo   4. Show TEXT in text surface 2, 3 or 4 for 20 s
+echo   5. Clear the HUD
+echo   6. Turn the sport HUD back on (after testing)
+echo  18. RESTART iDrive + sport HUD on (if the HUD is gone and 6 does not help; screen dark ~1 min)
+echo   7. Try 16 colours (the text line says MAU n = colour n; note which show nothing, which are white)
+echo   8. Watch sizes for 40 s: meanwhile OPEN THE MUSIC LIST on the HUD a few times (steering wheel roller)
+echo   9. Search iDrive for TYRE PRESSURE data names (a few minutes, draws nothing)
+echo  10. Show the extra car data the app receives (after installing the app and restarting iDrive)
+echo  11. Read the tyre data from the car (MOST 05.00, read-only, ~30 s)
+echo  12. Quick read of TYRE PRESSURE + TEMPERATURE (5 s; run right after driving)
+echo  13. Preview the TYRE SCREEN on the HUD (made-up numbers, 30 s)
+echo  14. Record the CLUSTER's MOST messages for 90 s (read-only). Meanwhile: switch the HUD
+echo        Standard / M View a few times, change Comfort/Sport/Sport+, then send the result file
+echo  15. Get the CLUSTER LOG the app keeps by itself (read-only)
+echo  16. Draw the REV screen (made-up revs) into the big 250x116 surfaces - WATCH THE CLUSTER and HUD, 40 s
+echo  17. Draw the TYRE screen (made-up numbers) into the big 250x116 surfaces - WATCH THE CLUSTER and HUD, 40 s
+echo   0. Exit
 echo ============================================================
 set C=
-set /p C=Chon so: 
+set /p C=Choose a number: 
 if "%C%"=="1" set CMD=scan& goto go
 if "%C%"=="2" set CMD=zones& goto go
 if "%C%"=="3" goto one
@@ -56,27 +56,27 @@ if "%C%"=="0" goto :eof
 goto menu
 :kv
 set Z=
-set /p Z=Cap vung (Enter = 19,20 + khung 16): 
+set /p Z=Surfaces (Enter = 19,20 + frame 16): 
 if "%Z%"=="" set Z=19,20,16
 set CMD=kombidemo %Z% 40
 goto go
 :kt
 set Z=
-set /p Z=Cap vung (Enter = 19,20 + khung 16): 
+set /p Z=Surfaces (Enter = 19,20 + frame 16): 
 if "%Z%"=="" set Z=19,20,16
 set CMD=kombityre %Z% 40
 goto go
 :one
 set Z=
-set /p Z=So vung (vd 13): 
+set /p Z=Surface number (e.g. 13): 
 if "%Z%"=="" goto menu
 set CMD=zone %Z% 20
 goto go
 :text
 set Z=
-set /p Z=Vung chu (2, 3 hoac 4): 
+set /p Z=Text surface (2, 3 or 4): 
 set T=
-set /p T=Chu can hien (khong dau, dung _ thay dau cach, vd SPORT+_6500): 
+set /p T=Text to show (ASCII, _ for a space, e.g. SPORT+_6500): 
 if "%T%"=="" set T=SPORT+_6500
 set CMD=say %Z% %T% 20
 goto go
@@ -85,19 +85,19 @@ echo.>> "%OUT%"
 echo ===== %date% %time%  lenh: %CMD% >> "%OUT%"
 ssh %SSHO% %HU% "case $(uname -n) in hu-jacinto*) on -f hu-omap /bin/ksh /var/opt/hudsport/sport.sh %CMD% ;; *) /bin/ksh /var/opt/hudsport/sport.sh %CMD% ;; esac" 2>&1 | powershell -NoProfile -Command "$input | Tee-Object -Append -FilePath '%OUT%'"
 echo.
-echo Xong. Ket qua da luu vao hud-tool-result.txt
+echo Done. The result was added to hud-tool-result.txt
 pause
 goto menu
 :go
 echo.>> "%OUT%"
 echo ===== %date% %time%  lenh: %CMD% >> "%OUT%"
-echo Dang chay: %CMD%   (nhin len HUD)
+echo Running: %CMD%   (watch the HUD)
 if "%CMD%"=="on" (
   ssh %SSHO% %HU% "case $(uname -n) in hu-jacinto*) on -f hu-omap /bin/ksh /var/opt/hudsport/sport.sh on ;; *) /bin/ksh /var/opt/hudsport/sport.sh on ;; esac" 2>&1 | powershell -NoProfile -Command "$input | Tee-Object -Append -FilePath '%OUT%'"
 ) else (
   ssh %SSHO% %HU% "S=/var/opt/hudsport/sport.sh; case $(uname -n) in hu-jacinto*) on -f hu-omap /bin/ksh $S stop; sleep 2; on -f hu-omap /bin/ksh $S %CMD% ;; *) /bin/ksh $S stop; sleep 2; /bin/ksh $S %CMD% ;; esac" 2>&1 | powershell -NoProfile -Command "$input | Tee-Object -Append -FilePath '%OUT%'"
 )
 echo.
-echo Xong. Ket qua da luu vao hud-tool-result.txt
+echo Done. The result was added to hud-tool-result.txt
 pause
 goto menu
