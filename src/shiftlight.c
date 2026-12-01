@@ -2638,10 +2638,11 @@ static int run_sport(void)
            white|red), held SP_EACH s, then emptied again and SP_GAP s blank. Forms (SP_VARS digits, default all),
            most likely first by the stacked-replay simulation (sim/decoders.py: the mid-run photo of the rev screen
            fits 16-bit pixels, RGB565 little-endian best; 4-byte pixels would have shown a clean rev screen):
-           0 RLE16 RGB565 LE, 1 RGB565 BE, 2 ARGB4444 LE, 3 ARGB4444 BE, 4 ARGB1555 LE, 5 RLE32 A B G R. */
-        static const u8 fm[6] = { BMPF_RGB565_LE, BMPF_RGB565, BMPF_ARGB4444_LE, BMPF_ARGB4444, BMPF_ARGB1555_LE,
+           0 RLE16 RGB565 LE, 1 RGB565 BE, 2 ARGB1555 BE, 3 ARGB4444 BE, 4 ARGB1555 LE, 5 RLE32 A B G R
+           (sim/search: 16-bit fits the photos better than 32- or 24-bit; 1555 BE, 565 BE, 565 LE nearly tied). */
+        static const u8 fm[6] = { BMPF_RGB565_LE, BMPF_RGB565, BMPF_ARGB1555, BMPF_ARGB4444, BMPF_ARGB1555_LE,
                                   BMPF_ABGR32 };
-        static const char *nm[6] = { "RLE16 RGB565 LE", "RLE16 RGB565 BE", "RLE16 ARGB4444 LE", "RLE16 ARGB4444 BE",
+        static const char *nm[6] = { "RLE16 RGB565 LE", "RLE16 RGB565 BE", "RLE16 ARGB1555 BE", "RLE16 ARGB4444 BE",
                                      "RLE16 ARGB1555 LE", "RLE32 A B G R" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
