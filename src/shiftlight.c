@@ -441,7 +441,6 @@ static void bmp_env(void)
 {
     const char *q = getenv("SP_BMPHDR"); /* e.g. 01010000 */
     int i;
-    g_bmp_fmt = (int)env_num("SP_BMPFMT", 0, 0, BMPF_N - 1);
     g_bmp_tx = env_num("SP_TX", 1, 0, 7); /* tx 0 is refused 0c 01 above ~2 KB on the 6WA */
     for (i = 0; q && i < 4 && q[2 * i] && q[2 * i + 1]; i++) {
         int a = q[2 * i], c = q[2 * i + 1];
@@ -449,6 +448,10 @@ static void bmp_env(void)
         c = c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
         g_bmp_hdr[i] = (u8)(a << 4 | c);
     }
+    /* type 03 (the F80 6WA, a Continental/VDO cluster): NBT_RLE16. The head unit writes its pixels as native
+       little-endian words (the Bosch RLE32 bytes A B G R are the word 0xRRGGBBAA stored little-endian), so the 16-bit
+       word is taken as RGB565 little-endian until the car's bmpclean run says otherwise (sim/search_formats.py). */
+    g_bmp_fmt = (int)env_num("SP_BMPFMT", g_bmp_hdr[0] == 3 ? BMPF_RGB565_LE : BMPF_ABGR32, 0, BMPF_N - 1);
 }
 
 /* the scan's ImageGetSize answers (on_msg fills, run_sport reads) */
