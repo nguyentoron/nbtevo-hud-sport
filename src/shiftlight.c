@@ -2635,10 +2635,14 @@ static int run_sport(void)
         /* 2026-12-02: bmpsport and bmpvar never emptied 19 (clear_hud empties 5/6 only), so every photo after them
            showed all earlier pictures (and old polygons) stacked. Here, before each picture: RemoveAllItems on 19 and
            20, 20 hidden, then one picture of four bands (left|right colours: red|green, blue|white, yellow|cyan,
-           white|red), held SP_EACH s, then emptied again and SP_GAP s blank. Forms (SP_VARS, default 0-3):
-           0 RLE32 A B G R (the Bosch form), 1 RLE32 R G B A, 2 RLE16 RGB565 BE, 3 RLE16 ARGB4444 BE. */
-        static const u8 fm[4] = { BMPF_ABGR32, BMPF_RGBA32, BMPF_RGB565, BMPF_ARGB4444 };
-        static const char *nm[4] = { "RLE32 A B G R", "RLE32 R G B A", "RLE16 RGB565 BE", "RLE16 ARGB4444 BE" };
+           white|red), held SP_EACH s, then emptied again and SP_GAP s blank. Forms (SP_VARS digits, default all),
+           most likely first by the stacked-replay simulation (sim/decoders.py: the mid-run photo of the rev screen
+           fits 16-bit pixels, RGB565 little-endian best; 4-byte pixels would have shown a clean rev screen):
+           0 RLE16 RGB565 LE, 1 RGB565 BE, 2 ARGB4444 LE, 3 ARGB4444 BE, 4 ARGB1555 LE, 5 RLE32 A B G R. */
+        static const u8 fm[6] = { BMPF_RGB565_LE, BMPF_RGB565, BMPF_ARGB4444_LE, BMPF_ARGB4444, BMPF_ARGB1555_LE,
+                                  BMPF_ABGR32 };
+        static const char *nm[6] = { "RLE16 RGB565 LE", "RLE16 RGB565 BE", "RLE16 ARGB4444 LE", "RLE16 ARGB4444 BE",
+                                     "RLE16 ARGB1555 LE", "RLE32 A B G R" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2656,14 +2660,14 @@ static int run_sport(void)
         }
         OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
              ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
-        for (k = 0; k < 4 && !g_stop; k++) {
+        for (k = 0; k < 6 && !g_stop; k++) {
             int f = (int)k;
             if (vs && *vs) { /* a list of digits 0..3 */
                 const char *q = vs;
                 u32 i = 0;
                 f = -1;
                 for (; *q; q++)
-                    if (*q >= '0' && *q <= '3' && i++ == k)
+                    if (*q >= '0' && *q <= '5' && i++ == k)
                         f = *q - '0';
                 if (f < 0)
                     break;
