@@ -368,7 +368,7 @@ static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now)
    -3 not sent, -4 too big. *bytes: the payload's size. */
 static struct bmp g_bmp;
 static u8 g_bmp_pay[0x8000];
-static u8 g_bmp_hdr[4] = { 1, 1, 0, 0 };
+static u8 g_bmp_hdr[4] = { 3, 1, 0, 0 }; /* the F80 6WA takes type 03 (01 is refused 06 04) */
 static u32 g_bmp_tx;
 
 static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
@@ -441,7 +441,7 @@ static void bmp_env(void)
 {
     const char *q = getenv("SP_BMPHDR"); /* e.g. 01010000 */
     int i;
-    g_bmp_tx = env_num("SP_TX", 0, 0, 7);
+    g_bmp_tx = env_num("SP_TX", 1, 0, 7); /* tx 0 is refused 0c 01 above ~2 KB on the 6WA */
     for (i = 0; q && i < 4 && q[2 * i] && q[2 * i + 1]; i++) {
         int a = q[2 * i], c = q[2 * i + 1];
         a = a <= '9' ? a - '0' : (a | 32) - 'a' + 10;
@@ -2864,6 +2864,10 @@ static int run_sport(void)
         sp_layout(6);
         hud_vis(&c[0], HUD_FRAME, 1);
         hud_send(&c[0], 1000, 0, 0);
+        if (h == 19 || h == 20) { /* the big pair's frame (16), as the car showed them */
+            hud_vis(&c[0], 16, 1);
+            hud_send(&c[0], 1000, 0, 0);
+        }
         hud_vis(&c[1], h, 1);
         hud_send(&c[1], 1000, 0, 0);
         while (!g_stop && now_us() - t0 < secs * 1000000u) {
@@ -2875,12 +2879,7 @@ static int run_sport(void)
             sp_full(&G, HUD_BUF_A, rpm, gear, "");
             bmp_init(&g_bmp, (int)w, (int)ht, 0);
             bmp_from_calls(&g_bmp, G.c, G.n, HUD_BUF_A, pal, 16, 16);
-            op = hud_bitmap(h, &g_bmp, 1500, &bytes);
-            if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C && !g_bmp_tx) {
-                g_bmp_tx = 1; /* too big for one message: transmission type 1 from now on */
-                out("hudsport: segmentation error: transmission type 1 from now on\n");
-                op = hud_bitmap(h, &g_bmp, 1500, &bytes);
-            }
+            op = hud_bitmap_try(h, &g_bmp, 1500, &bytes);
             frames++;
             tsum += now_us() - t;
             { /* SP_FPS pictures a second at most (default 5: ~3 KB each, MOST carries ~15-19 KB/s of them) */
