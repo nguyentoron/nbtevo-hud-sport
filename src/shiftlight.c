@@ -2701,6 +2701,20 @@ static int run_sport(void)
                 usleep(50000);
             }
         }
+        if (env_num("SP_BMPALL", 0, 0, 1) && !g_stop) { /* every type byte the cluster takes, no holding */
+            u8 keep = g_bmp_hdr[0];
+            out("SCAN ALL types taken:");
+            for (v = 0; v < 256 && !g_stop; v++) {
+                g_bmp_hdr[0] = (u8)v;
+                bmp_test_card(&g_bmp, (int)w, (int)ht, (int)v);
+                op = hud_bitmap_try(h, &g_bmp, 2000, &bytes);
+                g_alive_us = now_us();
+                if (op == HUD_OP_RESULTACK)
+                    OUTF(" %02x", v);
+            }
+            out("\n");
+            g_bmp_hdr[0] = keep;
+        }
         if (!ok)
             OUTF("SCAN RESULT: nothing accepted on surface %u, last header %02x%02x%02x%02x\n", h, g_bmp_hdr[0],
                  g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3]);
@@ -2716,7 +2730,7 @@ static int run_sport(void)
            message -> transmission type 1; at the end a small card (32 x 16) at (4, 4) on the first surface that took
            one (does the cluster take pieces, for fast updates?), and a summary table. */
         static u16 hs[64];
-        static const u8 hdrs[6][4] = { { 1, 1, 0, 0 }, { 1, 1, 0, 1 }, { 1, 1, 0, 2 }, { 1, 1, 0, 0x80 }, { 1, 0, 0, 0 },
+        static u8 hdrs[6][4] = { { 1, 1, 0, 0 }, { 1, 1, 0, 1 }, { 1, 1, 0, 2 }, { 1, 1, 0, 0x80 }, { 1, 0, 0, 0 },
                                        { 0, 1, 0, 0 } };
         static u32 rw[64], rh[64], rbytes[64];
         static int rop[64], rhdr[64], rtx[64];
@@ -2725,6 +2739,11 @@ static int run_sport(void)
         const char *lst = getenv("SP_HANDLES");
         struct hud_call c[3];
         bmp_env();
+        for (k = 0; k < 4; k++) /* SP_BMPHDR first (the car: 03 01 00 00 taken on surface 5); the other forms keep its type byte */
+            hdrs[0][k] = g_bmp_hdr[k];
+        for (k = 1; k < 6; k++)
+            if (hdrs[k][0] == 1)
+                hdrs[k][0] = g_bmp_hdr[0];
         g_hud_max = 0x40;
         if (lst && *lst) {
             u32 v = 0, got = 0;
