@@ -184,6 +184,17 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
         return;
     }
     if (fkt == 0xC05) { /* ImageAddBitmap: [h][x][y][4 header][NBT_RLE32]; the picture must be the surface's size */
+        if (getenv("SIM_RAW_DIR")) { /* every picture message as sent, for the decoder models (sim/decoders.py) */
+            static int seq;
+            char path[512];
+            FILE *f;
+            snprintf(path, sizeof path, "%s/c05-%03d.bin", getenv("SIM_RAW_DIR"), seq++);
+            f = fopen(path, "wb");
+            if (f) {
+                fwrite(p, 1, n, f);
+                fclose(f);
+            }
+        }
         int w, ht, at = 10, k = 0, total;
         u32 *px;
         if (!getenv("SIM_FAST"))
