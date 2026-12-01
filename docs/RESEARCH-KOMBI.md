@@ -77,3 +77,13 @@ the drawing surfaces. Not tried on this car.
    176 × 126 redraw fit it?
 3. CreateInstance's payload (only the navigation's own set-up at iDrive start shows it).
 4. `HUD_AUFLOESUNG` aufloesung_2: a bigger HUD picture?
+
+## A Vietnamese F30 doing it (video, 2026-12-01)
+
+A video of another F30 HUD (posted by Tuan Vu, "F series HUD with waze navigation", pages switched with the steering
+wheel's Mode button) shows: boost / intake, gearbox ATF / battery, oil / coolant, torque / power bars; tyre pressures
+and temperatures around a car; an ECO PRO coasting page; CarPlay "now playing" with the album cover; Waze lanes in
+perspective. Full colour (red, green, cyan), smooth fonts with Vietnamese accents and a photo: bitmaps, not polygons.
+Measured against the speed digits, the pictures are about 170–195 × 72–90 HUD pixels, close to `HUD_AUFLOESUNG`
+aufloesung_2 = 184 × 89 ("L7 HUD"), against the 120 × 72 polygon picture. Next: ImageAddBitmap (0xC05) on every
+surface (hud-tool 19, `sport.sh bmp`), then the screens rendered as pictures (`src/bitmap.c`, `sport.sh bmpsport`).

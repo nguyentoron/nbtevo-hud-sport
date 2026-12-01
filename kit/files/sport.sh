@@ -16,6 +16,8 @@
 #   ksh /var/opt/hudsport/sport.sh trace [secs]      every MOST message for a while (to look for other car data)
 #   ksh /var/opt/hudsport/sport.sh kombidemo [a,b] [secs]  the rev screen (demo) in surfaces a,b (default 19,20: 250 x 116,
 #                                                    not on the HUD: on the cluster's screen?) instead of 5,6; kombityre: tyres
+#   ksh /var/opt/hudsport/sport.sh bmp [h,h,..] [secs]  ImageAddBitmap test cards (colour bars + the surface's number)
+#   ksh /var/opt/hudsport/sport.sh bmpsport <h> [secs]  the rev screen as a bitmap on surface h (demo revs)
 #   ksh /var/opt/hudsport/sport.sh restart           app on, then iDrive restarted (appreset): the HUD surfaces are set up again
 #   ksh /var/opt/hudsport/sport.sh kombilog          the cluster log the worker keeps by itself (this run and the last)
 #   Options before the command:  GEAR=3 MODE=4 (fixed values for live)  BOX=x,y,w,h  SOFT=90 HARD=160
@@ -168,6 +170,9 @@ clear) run clear ;;
 trace) run trace SL_SECONDS=${2:-60} SL_RPM=0 ;;
 kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
+bmp)   run sport SP_BMP=1 SP_EACH=${3:-8} ${2:+SP_HANDLES=$2} ;;
+bmpsport) [ -z "$2" ] && die "usage: sport.sh bmpsport <surface> [secs]"
+       run sport SP_BMPSPORT=$2 SL_SECONDS=${3:-30} ;;
 kombilog)
   for f in $P/kombi-log.old.txt $P/kombi-log.txt; do
     echo "== $f ($( [ -f $f ] && wc -l < $f || echo 0) lines)"; cat $f 2>/dev/null
@@ -332,5 +337,5 @@ savelog)
   fi
   sync 2>/dev/null
   echo "done: $o. Wait 5 s before pulling the stick out." ;;
-*) sed -n 2,43p /var/opt/hudsport/sport.sh ;;
+*) sed -n 2,45p /var/opt/hudsport/sport.sh ;;
 esac

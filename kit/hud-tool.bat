@@ -30,6 +30,9 @@ echo        Standard / M View a few times, change Comfort/Sport/Sport+, then sen
 echo  15. Get the CLUSTER LOG the app keeps by itself (read-only)
 echo  16. Draw the REV screen (made-up revs) into the big 250x116 surfaces - WATCH THE CLUSTER and HUD, 40 s
 echo  17. Draw the TYRE screen (made-up numbers) into the big 250x116 surfaces - WATCH THE CLUSTER and HUD, 40 s
+echo  19. Try COLOUR PICTURES (bitmaps) on each surface, 8 s each: WATCH THE HUD and CLUSTER,
+echo        note which numbered card shows and where (best done once more while the BMW navigation guides)
+echo  20. Draw the REV screen as a PICTURE on one surface (after 19), 30 s
 echo   0. Exit
 echo ============================================================
 set C=
@@ -50,10 +53,18 @@ if "%C%"=="13" set CMD=tyredemo 30& goto go
 if "%C%"=="14" set CMD=trace 90& goto go
 if "%C%"=="15" set CMD=kombilog& goto go2
 if "%C%"=="18" set CMD=restart& goto go2
+if "%C%"=="19" set CMD=bmp& goto go
+if "%C%"=="20" goto bs
 if "%C%"=="16" goto kv
 if "%C%"=="17" goto kt
 if "%C%"=="0" goto :eof
 goto menu
+:bs
+set Z=
+set /p Z=Surface that showed a picture in 19 (e.g. 5): 
+if "%Z%"=="" goto menu
+set CMD=bmpsport %Z% 30
+goto go
 :kv
 set Z=
 set /p Z=Surfaces (Enter = 19,20 + frame 16): 

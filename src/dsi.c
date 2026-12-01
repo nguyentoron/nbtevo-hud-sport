@@ -24,7 +24,7 @@
 #define DSI_EVENT_ID 8               /* u32 */
 #define DSI_STREAM_ERROR 0x14        /* int; non-zero after a failed read or write */
 #define STREAM_WORDS 64              /* 256 bytes for a stream object (ID6 uses 64) */
-#define MAX_MSG_LEN 0x1000
+#define MAX_MSG_LEN 0x8000 /* ImageAddBitmap pictures (st1ng sends up to 60000 by the record; we keep 32 KB) */
 
 struct dsi_fns {
     void (*Init)(void);
@@ -169,6 +169,13 @@ static int unregister_client(void) /* request 0x10 */
 
 int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *payload, u32 n)
 {
+    return dsi_send_tx(dst, fb, inst, fkt, op, payload, n, 0);
+}
+
+/* tx: the DSI header's transmission type (0 control channel; JayJay3071 sent big ImageAddBitmap with 1: tx 0 got
+   ErrorAck 0C 01, a segmentation error, above ~6 KB) */
+int dsi_send_tx(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *payload, u32 n, u32 tx)
+{
     u32 stream[STREAM_WORDS] __attribute__((aligned(8)));
     int rc;
     if (!g_running || !g_have_client || !dst || n > MAX_MSG_LEN)
@@ -176,8 +183,8 @@ int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *payload, u32 n)
     sl_lock(&g_lock);
     D.Open(stream);
     w32(stream, g_client);
-    w32(stream, 0); /* transport: control channel */
-    w32(stream, 1); /* kind: message */
+    w32(stream, tx); /* transmission type: 0 the control channel */
+    w32(stream, 1); /* kind: message (st1ng: the TXControl variant tag) */
     w32(stream, 0); /* flags */
     w16(stream, dst);
     w16(stream, g_device);

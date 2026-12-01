@@ -39,7 +39,8 @@ struct shape {
     short pts[2 * 16];
 };
 struct surf {
-    int vis;
+    int vis, bw, bh;
+    u32 *bmp; /* the last ImageAddBitmap picture, 0xAARRGGBB */
     u8 fill;
     int n;
     struct shape sh[MAXSH];
@@ -158,9 +159,72 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
         deliver(fkt, 0xF, err, 4);
         return;
     }
+    if (fkt == 0xC05) { /* ImageAddBitmap: [h][x][y][4 header][NBT_RLE32]; the picture must be the surface's size */
+        int w, ht, at = 10, k = 0, total;
+        u32 *px;
+        size_of(st, h, &w, &ht);
+        total = w * ht;
+        if (n < 11 || total <= 0) {
+            static const u8 err[4] = { 0x06, 0x01, 0, 0 };
+            g_refused++;
+            deliver(fkt, 0xF, err, 4);
+            return;
+        }
+        px = calloc((size_t)total, 4);
+        while (at < (int)n && k < total) {
+            u8 c = p[at++];
+            if (c == 0)
+                break; /* the padding */
+            if (c & 0x80) {
+                int r = c & 0x7F, j;
+                u32 v = (u32)p[at] << 24 | (u32)p[at + 3] << 16 | (u32)p[at + 2] << 8 | p[at + 1];
+                at += 4;
+                for (j = 0; j < r && k < total; j++)
+                    px[k++] = v;
+            } else {
+                int j;
+                for (j = 0; j < c && k < total; j++, at += 4)
+                    px[k++] = (u32)p[at] << 24 | (u32)p[at + 3] << 16 | (u32)p[at + 2] << 8 | p[at + 1];
+            }
+        }
+        if (k != total) { /* not the surface's size */
+            static const u8 err[4] = { 0x06, 0x0B, 0, 0 };
+            free(px);
+            g_refused++;
+            deliver(fkt, 0xF, err, 4);
+            return;
+        }
+        pthread_mutex_lock(&g_mx);
+        free(g_s[h].bmp);
+        g_s[h].bmp = px;
+        g_s[h].bw = w;
+        g_s[h].bh = ht;
+        pthread_mutex_unlock(&g_mx);
+        if (getenv("SIM_BMP_DIR")) { /* the picture as a PPM, for the renderer */
+            char path[512];
+            FILE *f;
+            snprintf(path, sizeof path, "%s/h%02d.ppm", getenv("SIM_BMP_DIR"), h);
+            f = fopen(path, "wb");
+            if (f) {
+                int i;
+                fprintf(f, "P6 %d %d 255\n", w, ht);
+                for (i = 0; i < total; i++) {
+                    u32 v = px[i], a = v >> 24;
+                    fputc((int)(((v >> 16) & 255) * a / 255), f);
+                    fputc((int)(((v >> 8) & 255) * a / 255), f);
+                    fputc((int)((v & 255) * a / 255), f);
+                }
+                fclose(f);
+            }
+        }
+        ans[0] = p[0];
+        ans[1] = p[1];
+        deliver(fkt, 0xD, ans, 2);
+        return;
+    }
     pthread_mutex_lock(&g_mx);
     switch (fkt) {
-    case 0x220: g_s[h].n = 0; break;
+    case 0x220: g_s[h].n = 0; free(g_s[h].bmp); g_s[h].bmp = 0; break;
     case 0x21B: if (n >= 3) g_s[h].fill = p[2]; break;
     case 0x204: if (n >= 3) g_s[h].vis = p[2]; break;
     case 0x20E: /* [hide][show] */
@@ -233,6 +297,13 @@ static void *snapper(void *arg)
                 fprintf(g_out, "%s%u", i ? "|" : "", s->col);
                 for (k = 0; k < s->n; k++)
                     fprintf(g_out, " %d,%d", s->pts[2 * k], s->pts[2 * k + 1]);
+            }
+            { /* surfaces that show a bitmap: visible, with a picture */
+                int hh;
+                fprintf(g_out, " #B");
+                for (hh = 1; hh < NH; hh++)
+                    if (g_s[hh].vis && g_s[hh].bmp)
+                        fprintf(g_out, " %d", hh);
             }
             { /* the second layout (frame 16, pictures 19/20) when shown */
                 int b2 = g_s[16].vis ? (g_s[20].vis ? 20 : g_s[19].vis ? 19 : 0) : 0;
@@ -319,6 +390,11 @@ int dsi_tunnel_request(const u8 *uds, u32 n, u8 *reply, u32 cap, u32 *len, u32 t
 {
     (void)uds; (void)n; (void)reply; (void)cap; (void)len; (void)timeout_ms; (void)rt_us; (void)nrc;
     return DSI_CLOSED;
+}
+int dsi_send_tx(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n, u32 tx)
+{
+    (void)tx;
+    return dsi_send(dst, fb, inst, fkt, op, p, n);
 }
 int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n)
 {

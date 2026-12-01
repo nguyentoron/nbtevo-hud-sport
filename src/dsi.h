@@ -31,6 +31,7 @@ int dsi_tunnel_open(u32 wait_ms);                      /* register 06/F0, wait f
 int dsi_tunnel_request(const u8 *uds, u32 n, u8 *reply, u32 cap, u32 *len, u32 timeout_ms, u32 *rt_us, u8 *nrc);
 /* A message to device dst (request 0x02 on the control channel). 0 when the library took it. */
 int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n);
+int dsi_send_tx(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n, u32 tx); /* tx: transmission type */
 u16 dsi_self(void);                                    /* our device address */
 u16 dsi_host_of(u16 key);                              /* the registry's device for fblock<<8|inst, 0 if not listed */
 int dsi_registry(u16 *dev, u16 *key, int max);         /* the registry pairs seen so far */

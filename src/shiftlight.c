@@ -46,6 +46,7 @@
 #include "gate.h"
 #include "slplugin_ids.h"
 #include "sporthud.h"
+#include "bitmap.h"
 
 #define ROUTE_FILE "/var/iap/pps/routeguidance"
 #define HUD_KEY 0x8200
@@ -359,6 +360,70 @@ static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now)
             return 1;
     }
     return 0;
+}
+
+/* ---- ImageAddBitmap (0xC05): a picture as NBT_RLE32 (bitmap.h) ------------------------------------------------------
+   Payload [handle u16][x u16][y u16][4 header bytes][RLE32] (JayJay3071: header 01 01 00 <bitmap no.>, a wrong 4th byte
+   is ErrorAck 06 04; the picture must be the surface's size). Waits for the answer (wait_ms) and returns its op, -1 none,
+   -3 not sent, -4 too big. *bytes: the payload's size. */
+static struct bmp g_bmp;
+static u8 g_bmp_pay[0x8000];
+static u8 g_bmp_hdr[4] = { 1, 1, 0, 0 };
+static u32 g_bmp_tx;
+
+static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
+{
+    int n = bmp_rle32(b, g_bmp_pay + 10, (int)sizeof g_bmp_pay - 10), i;
+    u32 t;
+    struct recent *r;
+    if (n < 0)
+        return -4;
+    g_bmp_pay[0] = (u8)(h >> 8);
+    g_bmp_pay[1] = (u8)h;
+    for (i = 2; i < 6; i++)
+        g_bmp_pay[i] = 0;
+    for (i = 0; i < 4; i++)
+        g_bmp_pay[6 + i] = g_bmp_hdr[i];
+    n += 10;
+    if (bytes)
+        *bytes = (u32)n;
+    r = &g_recent[g_recent_n & 31u]; /* ours, when it comes back with the head unit's address */
+    r->fkt = 0xC05;
+    r->n = (u32)n;
+    r->h = sl_hash(g_bmp_pay, (u32)n);
+    r->t_us = now_us() | 1u;
+    SL_BARRIER();
+    g_recent_n++;
+    g_call_done = 0;
+    g_call_fkt = 0xC05;
+    SL_BARRIER();
+    g_call_wait = 1;
+    t = now_us();
+    if (dsi_send_tx(g_hud, 0x82, 0x00, 0xC05, HUD_OP_CALL, g_bmp_pay, (u32)n, g_bmp_tx) != 0) {
+        g_call_wait = 0;
+        return -3;
+    }
+    g_last_call_us = now_us();
+    g_alive_us = g_last_call_us;
+    if (!wait_ms)
+        return 0;
+    while (!g_call_done && now_us() - t < wait_ms * 1000u)
+        usleep(2000);
+    g_call_wait = 0;
+    return g_call_done ? g_call_op : -1;
+}
+
+static void bmp_env(void)
+{
+    const char *q = getenv("SP_BMPHDR"); /* e.g. 01010000 */
+    int i;
+    g_bmp_tx = env_num("SP_TX", 0, 0, 7);
+    for (i = 0; q && i < 4 && q[2 * i] && q[2 * i + 1]; i++) {
+        int a = q[2 * i], c = q[2 * i + 1];
+        a = a <= '9' ? a - '0' : (a | 32) - 'a' + 10;
+        c = c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
+        g_bmp_hdr[i] = (u8)(a << 4 | c);
+    }
 }
 
 /* the scan's ImageGetSize answers (on_msg fills, run_sport reads) */
@@ -2537,6 +2602,120 @@ static int run_sport(void)
             usleep(100000);
         }
         OUTF("hudsport: text zone %u: %u refused\n", h, g_errors - e0);
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
+    if (env_num("SP_BMP", 0, 0, 1)) { /* ImageAddBitmap on each surface: a test card the surface's size, SP_EACH s */
+        static u16 hs[32] = { 5, 6, 7, 8, 11, 14, 15, 16, 19, 20, 9, 1, 22, 23, 24, 25, 17, 18, 12, 13 };
+        u32 each = env_num("SP_EACH", 8, 2, 60), nh = 20, k, t0, w, ht, bytes;
+        const char *lst = getenv("SP_HANDLES");
+        struct hud_call c[3];
+        bmp_env();
+        g_hud_max = 0x40;
+        if (lst && *lst) {
+            u32 v = 0, got = 0;
+            nh = 0;
+            for (;; lst++) {
+                if (*lst >= '0' && *lst <= '9') {
+                    v = v * 10 + (u32)(*lst - '0');
+                    got = 1;
+                } else {
+                    if (got && v >= 1 && v <= 0x40 && nh < 32)
+                        hs[nh++] = (u16)v;
+                    v = 0;
+                    got = 0;
+                    if (!*lst)
+                        break;
+                }
+            }
+        }
+        OUTF("hudsport: bitmap probe: %u surfaces, %u s each, header %02x %02x %02x %02x, transmission %u\n", nh, each,
+             g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx);
+        clear_hud();
+        hud_vis(&c[0], HUD_FRAME, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        for (k = 0; k < nh && !g_stop; k++) {
+            u16 h = hs[k];
+            int op;
+            w = ht = 0;
+            if (!hud_measure(h, &w, &ht) || w < 4 || ht < 4) {
+                OUTF("BMP %u: no size (%u x %u): skipped\n", h, w, ht);
+                continue;
+            }
+            bmp_test_card(&g_bmp, (int)w, (int)ht, h);
+            op = hud_bitmap(h, &g_bmp, 2000, &bytes);
+            if (op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) {
+                OUTF("BMP %u: %u x %u, %u bytes: REFUSED op %x data %02x %02x %02x %02x\n", h, w, ht, bytes, op, g_err_p[0],
+                     g_err_p[1], g_err_p[2], g_err_p[3]);
+                if (g_err_p[0] == 0x0C && g_bmp_tx == 0) { /* segmentation: again with transmission type 1 */
+                    g_bmp_tx = 1;
+                    op = hud_bitmap(h, &g_bmp, 2000, &bytes);
+                    OUTF("BMP %u: again with transmission 1: op %x\n", h, op);
+                    g_bmp_tx = 0;
+                }
+            } else {
+                OUTF("BMP %u: %u x %u, %u bytes: answer op %x%s\n", h, w, ht, bytes, op,
+                     op == HUD_OP_RESULTACK ? " (accepted) - LOOK: where is the card with this number?" : "");
+            }
+            hud_vis(&c[0], h, 1);
+            hud_send(&c[0], 1000, 0, 0);
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < each * 1000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+            hud_remove_all(&c[1], h);
+            hud_send(&c[1], 1000, 0, 0);
+        }
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
+    if (env_num("SP_BMPSPORT", 0, 0, 0x40)) { /* the rev screen as a bitmap into one surface (demo revs): SP_BMPSPORT=<h> */
+        static struct sp_hud G;
+        static const u32 pal[16] = { 0xFFF2F2F2, 0, 0, 0, 0xFFFF8A1F, 0, 0xFFF2F2F2, 0, 0xFFFF8A1F };
+        u16 h = (u16)env_num("SP_BMPSPORT", 0, 0, 0x40);
+        u32 secs = env_num("SL_SECONDS", 30, 5, 600), t0 = now_us(), w = 0, ht = 0, frames = 0, bytes = 0, tsum = 0;
+        struct hud_call c[2];
+        bmp_env();
+        g_hud_max = 0x40;
+        if (!hud_measure(h, &w, &ht) || w < 20 || ht < 10) {
+            OUTF("hudsport: surface %u has no size (%u x %u)\n", h, w, ht);
+            dsi_stop();
+            return 1;
+        }
+        OUTF("hudsport: the rev screen as a %u x %u bitmap on surface %u for %u s\n", w, ht, h, secs);
+        sp_layout(6);
+        hud_vis(&c[0], HUD_FRAME, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[1], h, 1);
+        hud_send(&c[1], 1000, 0, 0);
+        while (!g_stop && now_us() - t0 < secs * 1000000u) {
+            u32 t = now_us(), el = sl_udiv(t - t0, 1000u), q = sl_udiv(el, 6000u), g6 = q - sl_udiv(q, 6u) * 6u;
+            int rpm = 900 + (int)(el - q * 6000u);
+            char gear = (char)('1' + g6);
+            int op;
+            sp_init(&G, 0, 0, (int)w, (int)ht, 6, 8, 7);
+            sp_full(&G, HUD_BUF_A, rpm, gear, "");
+            bmp_init(&g_bmp, (int)w, (int)ht, 0);
+            bmp_from_calls(&g_bmp, G.c, G.n, HUD_BUF_A, pal, 16, 16);
+            op = hud_bitmap(h, &g_bmp, 1500, &bytes);
+            frames++;
+            tsum += now_us() - t;
+            { /* SP_FPS pictures a second at most (default 5: ~3 KB each, MOST carries ~15-19 KB/s of them) */
+                u32 per = sl_udiv(1000000u, env_num("SP_FPS", 5, 1, 25));
+                while (!g_stop && now_us() - t < per) {
+                    g_alive_us = now_us();
+                    usleep(5000);
+                }
+            }
+            if (op != HUD_OP_RESULTACK && frames < 5)
+                OUTF("hudsport: frame %u: answer op %x (data %02x %02x %02x %02x), %u bytes\n", frames, op, g_err_p[0],
+                     g_err_p[1], g_err_p[2], g_err_p[3], bytes);
+            g_alive_us = now_us();
+        }
+        OUTF("hudsport: %u bitmap frames, %u ms each on average, last %u bytes\n", frames, frames ? sl_udiv(sl_udiv(tsum, frames), 1000u) : 0, bytes);
         clear_hud();
         dsi_stop();
         return 0;
