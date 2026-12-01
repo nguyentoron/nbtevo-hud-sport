@@ -2861,12 +2861,12 @@ static int run_service(void)
             continue; /* the picture moved between the HUD and the cluster's screen: set up again for its new size */
         if (r == SV_FAIL) {
             /* The cluster refused the set-up: its HUD surfaces are gone for now (ErrorAck 05 to everything, car
-               2026-12-01 after the cluster slept). Not the end: ask again every 10 s, so the HUD comes back by itself
+               2026-12-01 after the cluster slept). Not the end: ask again every 3 s, so the HUD comes back by itself
                once the navigation has set the surfaces up again (an iDrive or cluster restart). */
             static u32 fails;
-            if (fails++ % 30 == 0)
-                svc_event("the cluster refused the set-up (its HUD surfaces are gone): trying again every 10 s");
-            if (!svc_sleep(10000))
+            if (fails++ % 100 == 0)
+                svc_event("the cluster refused the set-up (its HUD surfaces are gone): trying again every 3 s");
+            if (!svc_sleep(3000))
                 break;
             svc_read(&cfg);
             if (!cfg.on)

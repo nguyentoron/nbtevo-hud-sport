@@ -8,7 +8,15 @@
  *   state "mview"  the HUD shows M View: 5..15 are 176 x 126 and show on the cluster's own screen; 16..21 0 x 0
  *                  (car scan, 2026-12-01 17:02; "the revs moved down to the cluster" seen in the car)
  *   state "gone"   the surfaces are gone (the cluster slept): every call gets Error 05 00 00 00 (car, 23:25)
- *   state "big"    HUD_AUFLOESUNG aufloesung_1 as hoped: 5/6 are 208 x 149 and all of it shows on the HUD
+ *   state "big"    HUD_AUFLOESUNG aufloesung_1, case A: 5/6 are 208 x 149 and all of it shows on the HUD
+ *   state "bigclip" aufloesung_1, case B: 5/6 are 208 x 149, the HUD shows only the old 120 x 72 trapezoid of it
+ *   state "bigscale" aufloesung_1, case C: 5/6 are 208 x 149, shrunk into the old window
+ *   state "night"  as "hud", the vehicle says night (05.00 C31 = 2)
+ *   state "nav"    as "hud", the BMW navigation guides (car file "nav 1", its own 82 drawing calls)
+ *   state "off"    the HUD switched off in iDrive: like "mview" (the picture on the cluster's screen)
+ *
+ * With SIM_CAR=1 the model also plays the car: rpm (05.00 CD0, 10 a second), gear and mode in the car file, as the
+ * plugin writes it, for SL_MODE=service runs (the iDrive app as it runs in the car).
  *
  * SIM_SCRIPT="0:hud,12:mview,24:gone,30:hud" switches states at those seconds. Every SIM_SNAP_MS (500) the visible
  * picture is written to SIM_OUT as one line: "<ms> <state> <w> <h> <buf> <n> c x,y x,y ...|c x,y ..." for the
@@ -80,7 +88,7 @@ static void size_of(const char *st, int h, int *w, int *ht)
     *w = *ht = 0;
     if (!strcmp(st, "gone"))
         return;
-    if (!strcmp(st, "mview")) {
+    if (!strcmp(st, "mview") || !strcmp(st, "off")) {
         if (h == 1) { *w = 226; *ht = 160; }
         else if (h == 2) { *w = 391; *ht = 33; }
         else if (h == 3) { *w = 80; *ht = 30; }
@@ -94,11 +102,28 @@ static void size_of(const char *st, int h, int *w, int *ht)
     else if (h == 3 || h == 12 || h == 17) { *w = 68; *ht = 25; }
     else if (h == 4 || h == 18) { *w = 31; *ht = 22; }
     else if ((h >= 5 && h <= 8) || h == 11 || h == 14 || h == 15) {
-        if (!strcmp(st, "big") && (h == 5 || h == 6)) { *w = 208; *ht = 149; }
+        if (!strncmp(st, "big", 3) && (h == 5 || h == 6)) { *w = 208; *ht = 149; }
         else { *w = 120; *ht = 72; }
     }
     else if (h == 9 || h == 10) { *w = 184; *ht = 17; }
     else if (h == 16 || h == 19 || h == 20) { *w = 250; *ht = 116; }
+}
+
+static void deliver_from(u16 src, u16 tgt, u8 fb, u16 fkt, u8 op, const u8 *p, u32 n)
+{
+    struct dsi_msg m;
+    memset(&m, 0, sizeof m);
+    m.t_us = (u32)(now_ms() * 1000u);
+    m.kind = 2;
+    m.len = n;
+    m.tgt = tgt;
+    m.src = src;
+    m.fkt = fkt;
+    m.fb = fb;
+    m.op = op;
+    m.p = p;
+    if (g_hook)
+        g_hook(&m);
 }
 
 static void deliver(u16 fkt, u8 op, const u8 *p, u32 n)
@@ -209,10 +234,62 @@ static void *snapper(void *arg)
                 for (k = 0; k < s->n; k++)
                     fprintf(g_out, " %d,%d", s->pts[2 * k], s->pts[2 * k + 1]);
             }
+            { /* the second layout (frame 16, pictures 19/20) when shown */
+                int b2 = g_s[16].vis ? (g_s[20].vis ? 20 : g_s[19].vis ? 19 : 0) : 0;
+                fprintf(g_out, " #K %d %d ", b2, b2 ? g_s[b2].n : 0);
+                for (i = 0; b2 && i < g_s[b2].n; i++) {
+                    const struct shape *s = &g_s[b2].sh[i];
+                    fprintf(g_out, "%s%u", i ? "|" : "", s->col);
+                    for (k = 0; k < s->n; k++)
+                        fprintf(g_out, " %d,%d", s->pts[2 * k], s->pts[2 * k + 1]);
+                }
+            }
             fprintf(g_out, "\n");
             fflush(g_out);
         }
         pthread_mutex_unlock(&g_mx);
+    }
+    return 0;
+}
+
+/* the car (SIM_CAR=1): revs, gear, mode, navigation, day/night, as the car and the plugin give them */
+static void *car(void *arg)
+{
+    const char *root = getenv("SIM_ROOT");
+    u32 k = 0;
+    int night_sent = -1;
+    (void)arg;
+    while (g_up) {
+        char st[16], path[512], b[160];
+        u32 t = now_ms() - g_t0;
+        int rpm = 800 + (int)((t / 50) % 120) * 50, gear = 1 + (int)(t / 6000) % 6, nav;
+        u8 p[2];
+        FILE *f;
+        usleep(100000);
+        cur_state(st);
+        nav = !strcmp(st, "nav");
+        p[0] = (u8)((rpm * 4) >> 8);
+        p[1] = (u8)(rpm * 4);
+        deliver_from(0x5000, 0x2021, 0x05, 0xCD0, 0xC, p, 2);
+        if (night_sent != !strcmp(st, "night")) {
+            u8 n = !strcmp(st, "night") ? 2 : 1;
+            night_sent = n == 2;
+            deliver_from(0x5000, SELF, 0x05, 0xC31, 0xC, &n, 1);
+        }
+        if (nav) { /* the BMW navigation draws an arrow: another client's call to 82/00 */
+            static const u8 call[] = { 0, 5, 0, 1, 3, 3, 0, 40, 0, 10, 0, 80, 0, 10, 0, 60, 0, 50 };
+            deliver_from(0x2010, KOMBI, 0x82, 0x21D, 6, call, sizeof call);
+        }
+        if (root && k++ % 5 == 0) {
+            snprintf(path, sizeof path, "%s/dev/shmem/shiftlight-car", root);
+            f = fopen(path, "w");
+            if (f) {
+                snprintf(b, sizeof b, "mode %d\nmode35up -1\ngear %d\nshift 0\nnav %d\npwf 4\nspeed %d\n",
+                         t / 15000 % 2 ? 5 : 4, gear + 4, nav, 20 + gear * 15);
+                fputs(b, f);
+                fclose(f);
+            }
+        }
     }
     return 0;
 }
@@ -232,6 +309,8 @@ int dsi_start(const char *name, u32 wait_ms)
         g_out = fopen(getenv("SIM_OUT"), "w");
     g_up = 1;
     pthread_create(&t, 0, snapper, 0);
+    if (getenv("SIM_CAR"))
+        pthread_create(&t, 0, car, 0);
     return DSI_UP;
 }
 const char *dsi_why(void) { return "simulated"; }

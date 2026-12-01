@@ -90,7 +90,9 @@ MIT, except `src/slplugin.cpp` (PolyForm Noncommercial 1.0.0) – details in `NO
 
 `sim/` runs the real worker on a computer against a model of the F30's cluster (sizes and answers as measured in the
 car): the HUD picture (120 × 72), M View (the picture moves to the cluster's screen, 176 × 126), the cluster losing its
-surfaces (Error 05) and a bigger HUD picture (208 × 149, `HUD_AUFLOESUNG` aufloesung_1).
+surfaces (Error 05), night, the BMW navigation taking the HUD, the HUD switched off, the second layout
+(16/19/20) and a bigger HUD picture (208 × 149, `HUD_AUFLOESUNG` aufloesung_1: shown whole, cut or shrunk). With
+`SIM_CAR=1` it also plays the car (revs, gear, mode) for `SL_MODE=service`, the app as it runs in iDrive.
 
 ```
 sim/build.sh
