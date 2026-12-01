@@ -17,6 +17,7 @@
 #   ksh /var/opt/hudsport/sport.sh kombidemo [a,b] [secs]  the rev screen (demo) in surfaces a,b (default 19,20: 250 x 116,
 #                                                    not on the HUD: on the cluster's screen?) instead of 5,6; kombityre: tyres
 #   ksh /var/opt/hudsport/sport.sh bmp [h,h,..] [secs]  ImageAddBitmap test cards (colour bars + the surface's number)
+#   ksh /var/opt/hudsport/sport.sh grabrle            finds the head unit's picture encoder files (hud-tool 26 copies them)
 #   ksh /var/opt/hudsport/sport.sh bmpvar [h] [secs] the picture's pixel forms one by one on surface h (default 19)
 #   ksh /var/opt/hudsport/sport.sh bmp3 [secs] [hdr]   the picture probe on every surface with header hdr (default 03010000)
 #   ksh /var/opt/hudsport/sport.sh bmpscan [h] [secs]   finds the picture header the cluster takes (surface h, default 5)
@@ -154,6 +155,21 @@ props)
   files=""; while read f; do files="$files $f"; done < /dev/shmem/hudsport-files
   [ -z "$files" ] && die "no file holds 'driving.speedActual'"
   eval "$HMI_ENV SL_MODE=strings SL_FILES=\"$files\" LD_PRELOAD=$DEV/hudsport-worker.so /bin/cat" < /dev/null
+  ;;
+grabrle)
+  # the head unit's own picture encoder (CGVRLE16/32Compressor), so the cluster's 16-bit form can be read from it
+  echo "searching for the files with the picture encoder (a few minutes) ..."
+  : > /tmp/hudsport-rle.list
+  for d in /opt /usr/lib /net/hu-jacinto/opt /net/hu-omap/opt; do
+    [ -d $d ] || continue
+    find $d -type f 2>/dev/null | while read f; do grep -l "RLE16\|RLE32Compressor\|RLE16Compressor" "$f" 2>/dev/null; done >> /tmp/hudsport-rle.list
+  done
+  echo "files:"; while read f; do ls -l "$f"; done < /tmp/hudsport-rle.list
+  [ -s /tmp/hudsport-rle.list ] || die "no file holds the encoder's name"
+  ;;
+grabrlepack)
+  L=""; while read f; do L="$L $f"; done < /tmp/hudsport-rle.list
+  if which tar > /dev/null 2>&1; then tar cf - $L 2>/dev/null; else pax -w $L 2>/dev/null; fi
   ;;
 extra)
   echo "== extra car data now ($( [ -f /dev/shmem/shiftlight-extra ] && echo /dev/shmem/shiftlight-extra || echo none)):"
@@ -343,5 +359,5 @@ savelog)
   fi
   sync 2>/dev/null
   echo "done: $o. Wait 5 s before pulling the stick out." ;;
-*) sed -n 2,48p /var/opt/hudsport/sport.sh ;;
+*) sed -n 2,49p /var/opt/hudsport/sport.sh ;;
 esac
