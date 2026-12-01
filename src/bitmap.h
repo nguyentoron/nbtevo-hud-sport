@@ -30,6 +30,7 @@ void bmp_from_calls(struct bmp *b, const struct hud_call *c, int n, u16 buf, con
 enum { BMPF_ABGR32, BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE, BMPF_ARGB1555, BMPF_ARGB1555_LE,
        BMPF_ARGB32, BMPF_RGBA32, BMPF_BGRA32, BMPF_N };
 extern int g_bmp_fmt;
+extern int g_bmp_raw;
 /* NBT_RLE32 (or the g_bmp_fmt form) into out (cap bytes); the length, or -1 when it does not fit */
 int bmp_rle32(const struct bmp *b, u8 *out, int cap);
 /* a test card for a surface: outline, six colour bars, the handle's number big */

@@ -367,7 +367,7 @@ static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now)
    is ErrorAck 06 04; the picture must be the surface's size). Waits for the answer (wait_ms) and returns its op, -1 none,
    -3 not sent, -4 too big. *bytes: the payload's size. */
 static struct bmp g_bmp;
-static u8 g_bmp_pay[0x8000];
+static u8 g_bmp_pay[0xF000];
 static u8 g_bmp_hdr[4] = { 3, 1, 0, 0 }; /* the F80 6WA takes type 03 (01 is refused 06 04) */
 static u32 g_bmp_tx;
 
@@ -2631,18 +2631,53 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
-    if (env_num("SP_BMPVAR", 0, 0, 0x40)) { /* the pixel forms one after another on surface h: SP_BMPVAR=<h> */
-        /* The car (2026-12-02) showed type 03 with RLE32 data on 19/20 as orange streaks: the packets are read
-           differently. Each form gets a test card whose big number is the form's number; the one that looks
-           clean (white outline, six bars, the number) is the cluster's form. */
-        static const char *names[BMPF_N] = { "RLE32 A B G R", "RLE16 ARGB4444 big-endian", "RLE16 ARGB4444 little-endian",
-                                             "RLE16 RGB565 big-endian", "RLE16 RGB565 little-endian",
-                                             "RLE16 ARGB1555 big-endian", "RLE16 ARGB1555 little-endian",
-                                             "RLE32 A R G B", "RLE32 R G B A", "RLE32 B G R A" };
+    if (env_num("SP_BMPVAR", 0, 0, 0x40)) { /* picture forms one after another on surface h: SP_BMPVAR=<h> */
+        /* 2026-12-02 car: type 03 takes everything and shows streaks for RLE32 and the RLE16 forms (0..9).
+           10..15: no packets at all (uncompressed 16-bit, 58000 bytes for 250 x 116, ~3 s each).
+           16..19: one colour over the whole surface with the number cut out in black: white RLE32, white RLE16,
+           red RLE32, red RLE16 565 -- does even a plain fill come out clean? SP_VARS picks (default 16-19,10-15). */
+        static const char *names[20] = { "RLE32 A B G R", "RLE16 ARGB4444 BE", "RLE16 ARGB4444 LE", "RLE16 RGB565 BE",
+                                          "RLE16 RGB565 LE", "RLE16 ARGB1555 BE", "RLE16 ARGB1555 LE", "RLE32 A R G B",
+                                          "RLE32 R G B A", "RLE32 B G R A", "RAW ARGB4444 BE", "RAW ARGB4444 LE",
+                                          "RAW RGB565 BE", "RAW RGB565 LE", "RAW ARGB1555 BE", "RAW ARGB1555 LE",
+                                          "WHITE fill RLE32", "WHITE fill RLE16 565", "RED fill RLE32", "RED fill RLE16 565" };
+        static const u8 fmts[20] = { BMPF_ABGR32, BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE,
+                                     BMPF_ARGB1555, BMPF_ARGB1555_LE, BMPF_ARGB32, BMPF_RGBA32, BMPF_BGRA32,
+                                     BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE, BMPF_ARGB1555,
+                                     BMPF_ARGB1555_LE, BMPF_ABGR32, BMPF_RGB565, BMPF_ABGR32, BMPF_RGB565 };
+        static u8 list[40];
+        const char *lst = getenv("SP_VARS");
         u16 h = (u16)env_num("SP_BMPVAR", 0, 0, 0x40);
-        u32 each = env_num("SP_EACH", 6, 2, 60), w = 0, ht = 0, bytes = 0, t0;
-        int f, op;
+        u32 each = env_num("SP_EACH", 6, 2, 60), w = 0, ht = 0, bytes = 0, t0, t1, nl = 0, k;
+        int op;
         struct hud_call c[2];
+        if (!lst || !*lst)
+            lst = "16-19,10-15";
+        { /* "a-b,c" */
+            u32 v = 0, from = 0, got = 0, rng = 0;
+            for (;; lst++) {
+                if (*lst >= '0' && *lst <= '9') {
+                    v = v * 10 + (u32)(*lst - '0');
+                    got = 1;
+                } else if (*lst == '-' && got) {
+                    from = v;
+                    rng = 1;
+                    v = 0;
+                    got = 0;
+                } else {
+                    if (got) {
+                        u32 a0 = rng ? from : v, i;
+                        for (i = a0; i <= v && i < 20 && nl < 40; i++)
+                            list[nl++] = (u8)i;
+                    }
+                    v = 0;
+                    got = 0;
+                    rng = 0;
+                    if (!*lst)
+                        break;
+                }
+            }
+        }
         bmp_env();
         g_hud_max = 0x40;
         clear_hud();
@@ -2661,19 +2696,32 @@ static int run_sport(void)
         hud_send(&c[1], 1000, 0, 0);
         OUTF("VAR surface %u: %u x %u, header %02x%02x%02x%02x, %u s each\n", h, w, ht, g_bmp_hdr[0], g_bmp_hdr[1],
              g_bmp_hdr[2], g_bmp_hdr[3], each);
-        for (f = 0; f < BMPF_N && !g_stop; f++) {
-            g_bmp_fmt = f;
-            bmp_test_card(&g_bmp, (int)w, (int)ht, f);
-            op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
-            OUTF("VAR %d (%s): %u bytes, %s %04x\n", f, names[f], bytes,
-                 op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused", op == HUD_OP_RESULTACK ? 0 : bmp_err());
+        for (k = 0; k < nl && !g_stop; k++) {
+            int f = list[k], dh = (int)ht - 16;
+            g_bmp_fmt = fmts[f];
+            g_bmp_raw = f >= 10 && f <= 15;
+            if (f >= 16) {
+                u32 col = f <= 17 ? 0xFFFFFFFFu : 0xFFFF0000u;
+                u32 tens = sl_udiv((u32)f, 10);
+                bmp_init(&g_bmp, (int)w, (int)ht, col);
+                bmp_digit(&g_bmp, (int)tens, (int)(w >> 1) - (dh >> 1) - 4, 8, dh >> 1, dh, 6, 0xFF000000u);
+                bmp_digit(&g_bmp, f - (int)tens * 10, (int)(w >> 1) + 4, 8, dh >> 1, dh, 6, 0xFF000000u);
+            } else {
+                bmp_test_card(&g_bmp, (int)w, (int)ht, f);
+            }
+            t1 = now_us();
+            op = hud_bitmap_try(h, &g_bmp, 8000, &bytes);
+            OUTF("VAR %d (%s): %u bytes, %u ms, %s %04x\n", f, names[f], bytes, sl_udiv(now_us() - t1, 1000u),
+                 op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : op == -4 ? "too big" : "refused",
+                 op == HUD_OP_RESULTACK ? 0 : bmp_err());
             t0 = now_us();
             while (!g_stop && now_us() - t0 < each * 1000000u) {
                 g_alive_us = now_us();
                 usleep(50000);
             }
         }
-        out("VAR: which number looked clean (white outline, six colour bars, the number)? That is the form.\n");
+        g_bmp_raw = 0;
+        out("VAR: which numbers looked clean? (white fills 16/17 should be a plain white block with the number cut out)\n");
         clear_hud();
         dsi_stop();
         return 0;

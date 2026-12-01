@@ -144,9 +144,18 @@ static int put(u8 *out, int cap, int at, u32 argb)
     return at + 4;
 }
 
+int g_bmp_raw; /* 1: no packets, the pixels one after another (type 03 = uncompressed? 250 x 116 x 2 = 58000 fits
+                  the 60000-byte stream the NBT declares for C05) */
+
 int bmp_rle32(const struct bmp *b, u8 *out, int cap)
 {
     int total = b->w * b->h, i = 0, at = 0;
+    if (g_bmp_raw) {
+        for (i = 0; i < total; i++)
+            if ((at = put(out, cap, at, b->px[i])) < 0)
+                return -1;
+        return at;
+    }
     while (i < total) {
         int run = 1;
         while (i + run < total && run < 127 && b->px[i + run] == b->px[i])

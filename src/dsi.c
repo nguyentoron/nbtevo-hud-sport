@@ -24,7 +24,7 @@
 #define DSI_EVENT_ID 8               /* u32 */
 #define DSI_STREAM_ERROR 0x14        /* int; non-zero after a failed read or write */
 #define STREAM_WORDS 64              /* 256 bytes for a stream object (ID6 uses 64) */
-#define MAX_MSG_LEN 0x8000 /* ImageAddBitmap pictures (st1ng sends up to 60000 by the record; we keep 32 KB) */
+#define MAX_MSG_LEN 0xF000 /* ImageAddBitmap pictures: the NBT declares a 60000-byte stream; an uncompressed 250 x 116 x 2 is 58000 */
 
 struct dsi_fns {
     void (*Init)(void);
