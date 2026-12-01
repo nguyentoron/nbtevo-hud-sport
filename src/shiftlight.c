@@ -413,6 +413,14 @@ static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
     return g_call_done ? g_call_op : -1;
 }
 
+/* an ErrorAck's code and info: HUDTerminal puts the handle first (00 05 06 04), the network layer does not (0c 01) */
+static u32 bmp_err(void)
+{
+    if (g_err_p[0] == 0 && g_err_n >= 4)
+        return (u32)g_err_p[2] << 8 | g_err_p[3];
+    return (u32)g_err_p[0] << 8 | g_err_p[1];
+}
+
 static void bmp_env(void)
 {
     const char *q = getenv("SP_BMPHDR"); /* e.g. 01010000 */
@@ -2606,6 +2614,88 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
+    if (env_num("SP_BMPSCAN", 0, 0, 0x40)) { /* which header values the cluster takes: SP_BMPSCAN=<h> */
+        /* The car refused 01 01 00 00 with ErrorAck 06 04: parameter 4 (the file type byte) out of range. Here each
+           header byte the cluster names as wrong (06 04..06 07) is tried 0..255 on surface h with a test card of its
+           size; the first value it does not name as wrong is kept, then the next byte the cluster names. A value
+           it takes shows the card (the number on it is the type byte) for SP_EACH s. */
+        u16 h = (u16)env_num("SP_BMPSCAN", 0, 0, 0x40);
+        u32 each = env_num("SP_EACH", 6, 2, 60), w = 0, ht = 0, bytes = 0, t0, round, e, v;
+        int op = -1, ok = 0, found;
+        struct hud_call c[2];
+        bmp_env();
+        g_hud_max = 0x40;
+        clear_hud();
+        hud_vis(&c[0], HUD_FRAME, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_measure(h, &w, &ht);
+        OUTF("SCAN surface %u: %u x %u\n", h, w, ht);
+        if (w < 4 || ht < 4 || w > BMP_MAX_W || ht > BMP_MAX_H) {
+            out("SCAN: no usable size for that surface (try 5)\n");
+            dsi_stop();
+            return 0;
+        }
+        hud_vis(&c[0], h, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        bmp_test_card(&g_bmp, (int)w, (int)ht, g_bmp_hdr[0]);
+        op = hud_bitmap(h, &g_bmp, 3000, &bytes);
+        if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C && !g_bmp_tx) {
+            g_bmp_tx = 1;
+            op = hud_bitmap(h, &g_bmp, 3000, &bytes);
+        }
+        OUTF("SCAN start: header %02x%02x%02x%02x tx %u, %u bytes: %s %04x\n", g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2],
+             g_bmp_hdr[3], g_bmp_tx, bytes, op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused",
+             op == HUD_OP_RESULTACK ? 0 : bmp_err());
+        for (round = 0; round < 4 && !g_stop && op != HUD_OP_RESULTACK; round++) {
+            u32 bad = op == -1 ? 0 : bmp_err(), idx;
+            if ((bad >> 8) != 0x06 || (bad & 0xFF) < 4 || (bad & 0xFF) > 7) {
+                OUTF("SCAN: the cluster's answer %04x does not name a header byte, stopping\n", bad);
+                break;
+            }
+            idx = (bad & 0xFF) - 4;
+            found = 0;
+            for (v = 0; v < 256 && !g_stop; v++) {
+                if (v == g_bmp_hdr[idx])
+                    continue;
+                g_bmp_hdr[idx] = (u8)v;
+                bmp_test_card(&g_bmp, (int)w, (int)ht, g_bmp_hdr[0]);
+                op = hud_bitmap(h, &g_bmp, 2000, &bytes);
+                g_alive_us = now_us();
+                e = op == HUD_OP_RESULTACK ? 0 : op == -1 ? 0xFFFF : bmp_err();
+                if (e != bad) {
+                    OUTF("SCAN byte %u = %02x: %s %04x\n", idx + 4, v,
+                         op == HUD_OP_RESULTACK ? "ACCEPTED - LOOK at the HUD and the cluster" : op == -1 ? "no answer" : "other answer",
+                         e);
+                    if (op != -1) {
+                        found = 1;
+                        break;
+                    }
+                }
+            }
+            if (!found) {
+                OUTF("SCAN byte %u: no value 00..ff gets past %04x\n", idx + 4, bad);
+                break;
+            }
+        }
+        if (op == HUD_OP_RESULTACK) {
+            ok = 1;
+            OUTF("SCAN RESULT: header %02x%02x%02x%02x tx %u ACCEPTED on surface %u (card shows its number)\n",
+                 g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, h);
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < each * 1000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+        }
+        if (!ok)
+            OUTF("SCAN RESULT: nothing accepted on surface %u, last header %02x%02x%02x%02x\n", h, g_bmp_hdr[0],
+                 g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3]);
+        hud_remove_all(&c[1], h);
+        hud_send(&c[1], 1000, 0, 0);
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
     if (env_num("SP_BMP", 0, 0, 1)) { /* ImageAddBitmap on each surface: a test card the surface's size, SP_EACH s */
         /* Made to get the most out of one run in the car: every surface's size first (1..64), then on each one with
            a size a test card; refused with a parameter error -> the other header forms; refused as too big for one
@@ -2668,13 +2758,13 @@ static int run_sport(void)
                 v = vi == 0 ? best : vi <= best ? vi - 1 : vi;
                 if (vi && !(rop[k] == HUD_OP_ERRORACK || rop[k] == HUD_OP_ERROR))
                     break;
-                if (vi && g_err_p[0] != 0x06) /* only a parameter error asks for another header */
+                if (vi && (bmp_err() >> 8) != 0x06) /* only a parameter error asks for another header */
                     break;
                 for (i = 0; i < 4; i++)
                     g_bmp_hdr[i] = hdrs[v][i];
                 g_bmp_tx = (u32)tx;
                 op = hud_bitmap(h, &g_bmp, 3000, &bytes);
-                if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && g_err_p[0] == 0x0C && !g_bmp_tx) {
+                if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C && !g_bmp_tx) {
                     g_bmp_tx = 1; /* segmentation: transmission type 1 */
                     op = hud_bitmap(h, &g_bmp, 3000, &bytes);
                 }
@@ -2757,7 +2847,7 @@ static int run_sport(void)
             bmp_init(&g_bmp, (int)w, (int)ht, 0);
             bmp_from_calls(&g_bmp, G.c, G.n, HUD_BUF_A, pal, 16, 16);
             op = hud_bitmap(h, &g_bmp, 1500, &bytes);
-            if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && g_err_p[0] == 0x0C && !g_bmp_tx) {
+            if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C && !g_bmp_tx) {
                 g_bmp_tx = 1; /* too big for one message: transmission type 1 from now on */
                 out("hudsport: segmentation error: transmission type 1 from now on\n");
                 op = hud_bitmap(h, &g_bmp, 1500, &bytes);

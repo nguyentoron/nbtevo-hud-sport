@@ -21,6 +21,7 @@
  *   roadicon  as hide, but during guidance (state "nav") the navigation's road-icon surfaces 24/25 exist (184 x 89, the
  *             HUD_AUFLOESUNG 2 size) and show pictures
  *   hdr       pictures need header byte 4 = 1 (else ErrorAck 06 04), then as show
+ *   car       as the F80 6WA answered (2026-12-02): byte 4 = 01 refused with 00 hh 06 04; SIM_TYPE= the value taken
  * Timing as in the car: ~8 ms an answer, pictures at ~18 KB/s, ProcessingAck first for big ones; with transmission
  * type 0 more than 6000 bytes is ErrorAck 0C 01 (segmentation), as JayJay3071 saw.
  *
@@ -196,8 +197,9 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
             deliver(fkt, 0xF, err, 4);
             return;
         }
-        if (!strcmp(bmp_mode(), "hdr") && n >= 10 && p[9] != 1) {
-            static const u8 err[4] = { 0x06, 0x04, 0, 0 };
+        if ((!strcmp(bmp_mode(), "hdr") && n >= 10 && p[6] != 1) ||
+            (!strcmp(bmp_mode(), "car") && n >= 10 && p[6] != (getenv("SIM_TYPE") ? strtoul(getenv("SIM_TYPE"), 0, 0) : 2))) {
+            u8 err[4] = { p[0], p[1], 0x06, 0x04 }; /* as the car: the handle first (00 05 06 04) */
             g_refused++;
             deliver(fkt, 0xF, err, 4);
             return;
@@ -343,7 +345,7 @@ static void *snapper(void *arg)
                 fprintf(g_out, " #B");
                 for (hh = 1; hh < NH; hh++)
                     if (g_s[hh].vis && g_s[hh].bmp &&
-                        (!strcmp(bmp_mode(), "show") || !strcmp(bmp_mode(), "hdr") ||
+                        (!strcmp(bmp_mode(), "show") || !strcmp(bmp_mode(), "hdr") || !strcmp(bmp_mode(), "car") ||
                          (!strcmp(bmp_mode(), "roadicon") && (hh == 24 || hh == 25))))
                         fprintf(g_out, " %d", hh);
             }
