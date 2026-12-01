@@ -186,8 +186,9 @@ static void trace_push(const struct dsi_msg *m)
 /* ---- the cluster log (service and sport runs): every MOST message from or to the cluster (device 0x0101: 82.00 HUD,
    E0.00 its own block, 06.60) and every 82.xx / E0.xx call, kept on the DSI thread and appended to <SL_DIR>/kombi-log.txt
    by the watchdog thread every 2 s. To learn, with no extra test, how the navigation sets up the HUD's surfaces
-   (82 200 CreateInstance / 22B FrameAddItem, at HMI start) and what the head unit and the cluster send when the HUD
-   view (standard / M View) or the drive mode changes. Our own drawing calls (82 201..22A, C03..C0A) are left out. The
+   (82 200 CreateInstance / 22B FrameAddItem, at HMI start), how the entertainment / phone lists and warnings reach it,
+   and what the head unit and the cluster send when the HUD view (standard / M View) or the drive mode changes. Our own
+   drawing calls (82 201..22A, C03..C0A) and the answers to them are left out (kc_wanted). The
    previous run's log becomes kombi-log.old.txt. Read-only: nothing is sent for it. */
 #define KC_N 2048
 #define KC_P 64
@@ -202,10 +203,18 @@ static volatile u32 g_kc_w, g_kc_done, g_kc_lost;
 static volatile int g_kc_on;
 static const char *g_dir;
 
+static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now);
+static u16 g_self;
+
+/* Our own drawing calls and the cluster's answers to them are left out; another client's (the navigation's text and
+   lists, e.g. the entertainment list) are kept. */
 static int kc_wanted(const struct dsi_msg *m)
 {
-    if (m->fb == 0x82 && ((m->fkt >= 0x201 && m->fkt <= 0x22A) || (m->fkt >= 0xC03 && m->fkt <= 0xC0A)))
-        return 0;
+    if (m->fb == 0x82 && ((m->fkt >= 0x201 && m->fkt <= 0x22A) || (m->fkt >= 0xC03 && m->fkt <= 0xC0A))) {
+        if (m->op >= 0xC || m->op == 0x9 || m->op == 0xF)
+            return !g_self || m->tgt != g_self;
+        return !is_ours(m->fkt, m->p, m->len, m->t_us);
+    }
     return m->src == 0x0101 || m->tgt == 0x0101 || m->fb == 0x82 || m->fb == 0xE0;
 }
 
@@ -292,7 +301,7 @@ static void kc_start(const char *why)
 
 /* ---- HUD calls (main thread) and their answers (DSI thread) ------------------------------------------------------- */
 
-static u16 g_hud, g_self;
+static u16 g_hud;
 
 /* Our calls come back to every client with the head unit's node address as the source (st1ng): a drawing call equal
    (function, length, payload hash) to one of our last 32 within 5 s is ours, not the BMW navigation. */
