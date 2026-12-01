@@ -67,6 +67,7 @@ Results are appended to `hud-tool-result.txt` next to the bat file.
   known yet.
 - Cluster text surfaces: 2 (big line above the km/h, ~15–20 characters), 3 (a few characters), 4 (2 characters);
   ASCII only.
+- Research notes on the cluster, its coding and MOST: `docs/RESEARCH-KOMBI.md`.
 - Tyres: `05.00 C02` and `05.00 C09` answer 4 × u16 (FL FR RL RR), `FFFE` = no value yet. C09 = temperature
   (raw − 40 °C, as on the A90). C02 is assumed to be pressure in bar × 100 – **still to be confirmed against the
   iDrive tyre screen right after a drive** (scale set with `sport.sh set tyrescale <div> <warn>`).
