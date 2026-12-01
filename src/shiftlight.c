@@ -1248,7 +1248,7 @@ struct svc_cfg {
 };
 static const char *g_dir;
 
-enum { SV_STOP, SV_OFF, SV_ROUTE, SV_NAV, SV_FOREIGN, SV_LOST, SV_FAIL };
+enum { SV_STOP, SV_OFF, SV_ROUTE, SV_NAV, SV_FOREIGN, SV_LOST, SV_FAIL, SV_RESIZE };
 
 static void svc_log(const char *s)
 {
@@ -1926,6 +1926,8 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
     u32 t_rtxt = 0, t_btxt = 0, t_tyre_ask = 0, t_stopped = now_us();
     int tyre_shown = 0, tyre_drawn_p[4] = { -2, -2, -2, -2 }, tyre_drawn_t[4] = { -2, -2, -2, -2 };
     int tyre_demo = dev ? (int)env_num("SP_TYRE_DEMO", 0, 0, 1) : 0;
+    int kombi = 0; /* 1: the picture is on the cluster's screen (176 x 126), not the HUD */
+    u32 t_meas = now_us();
     char btxt[SP_TEXT_MAX + 1] = "";
     u32 t_steady = now_us();
     char gear = 0, drawn_gear = 0, mode_drawn[12], b[240];
@@ -1947,11 +1949,19 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         g_hud_max = HUD_LANE_B;
     {
         u32 w = 0, ht = 0, lw = 0, lh = 0;
-        if (!K.box_set && K.large == 6 && g_buf_a == 5) { /* photo: the whole buffer's width (176 on an F30, as the scan answered), 70 px high:
-            what another F30's photo shows; the measured size (120 x 72 at times) would make it small again */
-            hud_measure(HUD_BUF_A, &w, &ht);
-            K.box[2] = 120; /* the only surface that shows on the F30 HUD: 120 x 72 (hud-tool, 2026-12-01) */
-            K.box[3] = 72;
+        if (!K.box_set && K.large == 6 && g_buf_a == 5) {
+            /* The cluster puts the picture where it shows the navigation: on the HUD it is 120 x 72 (the only surface
+               that shows there, hud-tool 2026-12-01); while the HUD shows M View the cluster moves it down to its own
+               screen (seen in the car) and the buffer is 176 x 126 (scan, 2026-12-01). The layout follows: the HUD's
+               120 x 72, or the whole cluster picture. The loop below asks again every 3 s (SV_RESIZE on a change). */
+            if (hud_measure(HUD_BUF_A, &w, &ht) && w >= 150 && w <= 400 && ht >= 90 && ht <= 300) {
+                K.box[2] = (int)w;
+                K.box[3] = (int)ht;
+                kombi = 1;
+            } else {
+                K.box[2] = 120;
+                K.box[3] = 72;
+            }
         } else if (!K.box_set && hud_measure(HUD_BUF_A, &w, &ht) && w >= 60 && ht >= 40 && w <= 400 && ht <= 300) {
             /* the design (126 x 77) stretched over the whole measured buffer (176 x 126 on an F30) */
             K.box[2] = (int)w;
@@ -1960,8 +1970,8 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         sp_init(&H, K.box[0], K.box[1], K.box[2], K.box[3], white, orange, 7);
         if (sp_wide() && hud_measure(HUD_LANE_A, &lw, &lh) && lw >= 60 && lh >= 10 && lw <= 600 && lh <= 100)
             sp_lane_box(&H, (int)lw, (int)lh);
-        snprintf(b, sizeof b, "picture buffer %u x %u%s, box %d %d %d %d; lanes %u x %u", w, ht, K.box_set ? " (box from sport-box)" : "",
-                 K.box[0], K.box[1], K.box[2], K.box[3], lw, lh);
+        snprintf(b, sizeof b, "picture buffer %u x %u%s, box %d %d %d %d; lanes %u x %u%s", w, ht, K.box_set ? " (box from sport-box)" : "",
+                 K.box[0], K.box[1], K.box[2], K.box[3], lw, lh, kombi ? "; on the CLUSTER's screen (HUD in M View)" : "");
         svc_event(b);
     }
     H.text_h = (u16)K.text_h;
@@ -2024,6 +2034,38 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         }
         if (!dsi_up())
             return SV_LOST;
+        if (!K.box_set && K.large == 6 && g_buf_a == 5) { /* where is the picture now: HUD (120 x 72) or cluster (176 x 126) */
+            if (!g_scan_on && now - t_meas >= 3000000u) {
+                u8 q[2];
+                q[0] = (u8)(HUD_BUF_A >> 8);
+                q[1] = (u8)HUD_BUF_A;
+                g_scan_n = 0;
+                SL_BARRIER();
+                g_scan_on = 1;
+                t_meas = now;
+                if (dsi_send(g_hud, 0x82, 0x00, 0xC04, HUD_OP_CALL, q, 2) != 0)
+                    g_scan_on = 0;
+            } else if (g_scan_on) {
+                u32 i;
+                for (i = 0; i < g_scan_n && i < SCAN_MAX; i++) {
+                    const struct scan_ans *a = &g_scan[i];
+                    if (a->op == HUD_OP_RESULTACK && a->len >= 6 && a->inst == 0 && (u16)(a->p[0] << 8 | a->p[1]) == HUD_BUF_A) {
+                        u32 mw = (u32)(a->p[2] << 8 | a->p[3]), mh = (u32)(a->p[4] << 8 | a->p[5]);
+                        int k = mw >= 150 && mw <= 400 && mh >= 90 && mh <= 300;
+                        g_scan_on = 0;
+                        if (mw && mh && k != kombi) {
+                            snprintf(b, sizeof b, "the picture is now %u x %u: %s", mw, mh,
+                                     k ? "on the cluster's screen (HUD in M View): redrawn there" : "on the HUD again");
+                            svc_event(b);
+                            return SV_RESIZE;
+                        }
+                        break;
+                    }
+                }
+                if (g_scan_on && now - t_meas >= 1500000u)
+                    g_scan_on = 0; /* no answer: ask again later */
+            }
+        }
         if (!g_force && now - t_route >= 500000u) {
             t_route = now;
             if (route_active())
@@ -2691,7 +2733,9 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
-    r = sp_session(&cfg, 1, (u8)white, c_day, c_night, &changes);
+    do
+        r = sp_session(&cfg, 1, (u8)white, c_day, c_night, &changes);
+    while (r == SV_RESIZE && !g_stop);
     snprintf(b, sizeof b, "sport HUD end (%s), %u changes, cluster answers %u, errors %u",
              r == SV_STOP ? "stopped, HUD cleared" : r == SV_ROUTE ? "a CarPlay route" : r == SV_NAV ? "BMW guidance"
              : r == SV_FOREIGN ? "another client draws" : r == SV_LOST ? "MOST link gone" : "the cluster refused the set-up",
@@ -2781,6 +2825,8 @@ static int run_service(void)
             r = read_small(sp, sb, sizeof sb) >= 0 ? sp_session(&cfg, 0, (u8)white, c_day, c_night, &changes)
                                                    : svc_session(&cfg, (u8)white, c_day, c_night, &changes);
         }
+        if (r == SV_RESIZE)
+            continue; /* the picture moved between the HUD and the cluster's screen: set up again for its new size */
         if (r == SV_ROUTE) {
             svc_event("a CarPlay route is guiding: stepping aside until it ends");
             t = now_us();

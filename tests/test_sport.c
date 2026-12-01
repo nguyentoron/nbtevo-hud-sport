@@ -92,7 +92,10 @@ int main(int argc, char **argv)
         return wide_run(argv[1]);
     if (getenv("TYRES")) {
         static const int pr[4] = { 230, 230, 240, 190 }, te[4] = { 28, 29, 31, 35 };
-        sp_init(&H, 0, 0, 120, 72, 6, 8, 7);
+        if (getenv("BOX176"))
+            sp_init(&H, 0, 0, 176, 126, 6, 8, 7); /* the cluster's screen (HUD in M View) */
+        else
+            sp_init(&H, 0, 0, 120, 72, 6, 8, 7);
         sp_tyres(&H, HUD_BUF_A, pr, te, 200);
         for (n_full = 0; n_full < H.n; n_full++) {
             char b[256];
