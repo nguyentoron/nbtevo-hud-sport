@@ -242,7 +242,7 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
                     px[k++] = (u32)p[at] << 24 | (u32)p[at + 3] << 16 | (u32)p[at + 2] << 8 | p[at + 1];
             }
         }
-        if (k != total) { /* not the surface's size */
+        if (k != total && strcmp(bmp_mode(), "car")) { /* not the surface's size (the F80 6WA took every size, 2026-12-02) */
             static const u8 err[4] = { 0x06, 0x0B, 0, 0 };
             free(px);
             g_refused++;
