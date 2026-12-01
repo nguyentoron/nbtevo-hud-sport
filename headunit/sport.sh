@@ -17,6 +17,7 @@
 #   ksh /var/opt/hudsport/sport.sh kombidemo [a,b] [secs]  the rev screen (demo) in surfaces a,b (default 19,20: 250 x 116,
 #                                                    not on the HUD: on the cluster's screen?) instead of 5,6; kombityre: tyres
 #   ksh /var/opt/hudsport/sport.sh bmp [h,h,..] [secs]  ImageAddBitmap test cards (colour bars + the surface's number)
+#   ksh /var/opt/hudsport/sport.sh bmpvar [h] [secs] the picture's pixel forms one by one on surface h (default 19)
 #   ksh /var/opt/hudsport/sport.sh bmp3 [secs] [hdr]   the picture probe on every surface with header hdr (default 03010000)
 #   ksh /var/opt/hudsport/sport.sh bmpscan [h] [secs]   finds the picture header the cluster takes (surface h, default 5)
 #   ksh /var/opt/hudsport/sport.sh bmpsport <h> [secs]  the rev screen as a bitmap on surface h (demo revs)
@@ -174,6 +175,7 @@ kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 bmp)   run sport SP_BMP=1 SP_EACH=${3:-8} ${2:+SP_HANDLES=$2} ;;
 bmpscan) run sport SP_BMPSCAN=${2:-5} SP_EACH=${3:-10} SP_BMPALL=1 ;;
+bmpvar) run sport SP_BMPVAR=${2:-19} SP_EACH=${3:-6} ;;
 bmp3)  run sport SP_BMP=1 SP_EACH=${2:-8} SP_BMPHDR=${3:-03010000} ;;
 bmpsport) [ -z "$2" ] && die "usage: sport.sh bmpsport <surface> [secs]"
        run sport SP_BMPSPORT=$2 SL_SECONDS=${3:-30} ;;
@@ -341,5 +343,5 @@ savelog)
   fi
   sync 2>/dev/null
   echo "done: $o. Wait 5 s before pulling the stick out." ;;
-*) sed -n 2,47p /var/opt/hudsport/sport.sh ;;
+*) sed -n 2,48p /var/opt/hudsport/sport.sh ;;
 esac

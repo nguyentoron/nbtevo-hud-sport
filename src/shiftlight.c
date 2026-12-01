@@ -441,6 +441,7 @@ static void bmp_env(void)
 {
     const char *q = getenv("SP_BMPHDR"); /* e.g. 01010000 */
     int i;
+    g_bmp_fmt = (int)env_num("SP_BMPFMT", 0, 0, BMPF_N - 1);
     g_bmp_tx = env_num("SP_TX", 1, 0, 7); /* tx 0 is refused 0c 01 above ~2 KB on the 6WA */
     for (i = 0; q && i < 4 && q[2 * i] && q[2 * i + 1]; i++) {
         int a = q[2 * i], c = q[2 * i + 1];
@@ -2626,6 +2627,53 @@ static int run_sport(void)
             usleep(100000);
         }
         OUTF("hudsport: text zone %u: %u refused\n", h, g_errors - e0);
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
+    if (env_num("SP_BMPVAR", 0, 0, 0x40)) { /* the pixel forms one after another on surface h: SP_BMPVAR=<h> */
+        /* The car (2026-12-02) showed type 03 with RLE32 data on 19/20 as orange streaks: the packets are read
+           differently. Each form gets a test card whose big number is the form's number; the one that looks
+           clean (white outline, six bars, the number) is the cluster's form. */
+        static const char *names[BMPF_N] = { "RLE32 A B G R", "RLE16 ARGB4444 big-endian", "RLE16 ARGB4444 little-endian",
+                                             "RLE16 RGB565 big-endian", "RLE16 RGB565 little-endian",
+                                             "RLE16 ARGB1555 big-endian", "RLE16 ARGB1555 little-endian",
+                                             "RLE32 A R G B", "RLE32 R G B A", "RLE32 B G R A" };
+        u16 h = (u16)env_num("SP_BMPVAR", 0, 0, 0x40);
+        u32 each = env_num("SP_EACH", 6, 2, 60), w = 0, ht = 0, bytes = 0, t0;
+        int f, op;
+        struct hud_call c[2];
+        bmp_env();
+        g_hud_max = 0x40;
+        clear_hud();
+        if (!hud_measure(h, &w, &ht) || w < 4 || ht < 4 || w > BMP_MAX_W || ht > BMP_MAX_H) {
+            OUTF("VAR surface %u has no usable size (%u x %u)\n", h, w, ht);
+            dsi_stop();
+            return 0;
+        }
+        hud_vis(&c[0], HUD_FRAME, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        if (h == 19 || h == 20) {
+            hud_vis(&c[0], 16, 1);
+            hud_send(&c[0], 1000, 0, 0);
+        }
+        hud_vis(&c[1], h, 1);
+        hud_send(&c[1], 1000, 0, 0);
+        OUTF("VAR surface %u: %u x %u, header %02x%02x%02x%02x, %u s each\n", h, w, ht, g_bmp_hdr[0], g_bmp_hdr[1],
+             g_bmp_hdr[2], g_bmp_hdr[3], each);
+        for (f = 0; f < BMPF_N && !g_stop; f++) {
+            g_bmp_fmt = f;
+            bmp_test_card(&g_bmp, (int)w, (int)ht, f);
+            op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
+            OUTF("VAR %d (%s): %u bytes, %s %04x\n", f, names[f], bytes,
+                 op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused", op == HUD_OP_RESULTACK ? 0 : bmp_err());
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < each * 1000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+        }
+        out("VAR: which number looked clean (white outline, six colour bars, the number)? That is the form.\n");
         clear_hud();
         dsi_stop();
         return 0;

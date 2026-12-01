@@ -106,14 +106,41 @@ void bmp_from_calls(struct bmp *b, const struct hud_call *c, int n, u16 buf, con
     }
 }
 
+int g_bmp_fmt; /* BMPF_*: the pixel format inside the RLE packets */
+
 static int put(u8 *out, int cap, int at, u32 argb)
 {
+    u32 a = argb >> 24, r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, bl = argb & 0xFF, v;
+    int f = g_bmp_fmt;
+    if (f >= BMPF_ARGB4444 && f <= BMPF_ARGB1555_LE) { /* 16-bit pixels (NBT_RLE16, the Continental clusters) */
+        if (at + 2 > cap)
+            return -1;
+        if (f <= BMPF_ARGB4444_LE)
+            v = (a >> 4) << 12 | (r >> 4) << 8 | (g >> 4) << 4 | bl >> 4;
+        else if (f <= BMPF_RGB565_LE)
+            v = a ? ((r >> 3) << 11 | (g >> 2) << 5 | bl >> 3) : 0;
+        else
+            v = (a >= 0x80 ? 0x8000u : 0) | (r >> 3) << 10 | (g >> 3) << 5 | bl >> 3;
+        if (f == BMPF_ARGB4444 || f == BMPF_RGB565 || f == BMPF_ARGB1555) {
+            out[at] = (u8)(v >> 8);
+            out[at + 1] = (u8)v;
+        } else {
+            out[at] = (u8)v;
+            out[at + 1] = (u8)(v >> 8);
+        }
+        return at + 2;
+    }
     if (at + 4 > cap)
         return -1;
-    out[at] = (u8)(argb >> 24);    /* A */
-    out[at + 1] = (u8)argb;        /* B */
-    out[at + 2] = (u8)(argb >> 8); /* G */
-    out[at + 3] = (u8)(argb >> 16); /* R */
+    if (f == BMPF_ARGB32) {
+        out[at] = (u8)a; out[at + 1] = (u8)r; out[at + 2] = (u8)g; out[at + 3] = (u8)bl;
+    } else if (f == BMPF_RGBA32) {
+        out[at] = (u8)r; out[at + 1] = (u8)g; out[at + 2] = (u8)bl; out[at + 3] = (u8)a;
+    } else if (f == BMPF_BGRA32) {
+        out[at] = (u8)bl; out[at + 1] = (u8)g; out[at + 2] = (u8)r; out[at + 3] = (u8)a;
+    } else { /* A B G R (NBT_RLE32, the Bosch clusters) */
+        out[at] = (u8)a; out[at + 1] = (u8)bl; out[at + 2] = (u8)g; out[at + 3] = (u8)r;
+    }
     return at + 4;
 }
 

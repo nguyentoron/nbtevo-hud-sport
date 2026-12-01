@@ -25,7 +25,12 @@ void bmp_digit(struct bmp *b, int d, int x, int y, int w, int h, int t, u32 argb
 /* the sport HUD's calls for one buffer (21B fill colours, 21D polygons, 220 empties) drawn into the canvas, the
    palette index mapped to a colour by pal[16] (0 = leave out); xs16/ys16: scale in 1/16 (16 = 1:1) */
 void bmp_from_calls(struct bmp *b, const struct hud_call *c, int n, u16 buf, const u32 *pal, int xs16, int ys16);
-/* NBT_RLE32 into out (cap bytes); the length, or -1 when it does not fit */
+/* the pixel format inside the RLE packets (g_bmp_fmt): the Bosch 6WB takes A B G R (NBT_RLE32); the F80 6WA
+   (Continental, NBT_RLE16?) takes type 03 and showed RLE32 data as streaks, so the 16-bit forms are tried */
+enum { BMPF_ABGR32, BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE, BMPF_ARGB1555, BMPF_ARGB1555_LE,
+       BMPF_ARGB32, BMPF_RGBA32, BMPF_BGRA32, BMPF_N };
+extern int g_bmp_fmt;
+/* NBT_RLE32 (or the g_bmp_fmt form) into out (cap bytes); the length, or -1 when it does not fit */
 int bmp_rle32(const struct bmp *b, u8 *out, int cap);
 /* a test card for a surface: outline, six colour bars, the handle's number big */
 void bmp_test_card(struct bmp *b, int w, int h, int handle);
