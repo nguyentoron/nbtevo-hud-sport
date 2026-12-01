@@ -14,6 +14,8 @@
 #   ksh /var/opt/hudsport/sport.sh scan              read-only: the size of every HUD surface (ImageGetSize, 82/00, 82/02)
 #   ksh /var/opt/hudsport/sport.sh clear             the HUD as the BMW navigation leaves it after a route (the undo)
 #   ksh /var/opt/hudsport/sport.sh trace [secs]      every MOST message for a while (to look for other car data)
+#   ksh /var/opt/hudsport/sport.sh kombidemo [a,b] [secs]  the rev screen (demo) in surfaces a,b (default 19,20: 250 x 116,
+#                                                    not on the HUD: on the cluster's screen?) instead of 5,6; kombityre: tyres
 #   ksh /var/opt/hudsport/sport.sh kombilog          the cluster log the worker keeps by itself (this run and the last)
 #   Options before the command:  GEAR=3 MODE=4 (fixed values for live)  BOX=x,y,w,h  SOFT=90 HARD=160
 #                                GAP=20 (ms between HUD calls; more if the cluster refuses calls)
@@ -163,6 +165,8 @@ list)  run sport SP_PROBE=1 SP_BIGTEXT=1 SP_HANDLES=11,13,14,15,22 SP_EACH=${2:-
 scan)  run sport SP_SCAN=1 ;;
 clear) run clear ;;
 trace) run trace SL_SECONDS=${2:-60} SL_RPM=0 ;;
+kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20} SL_SECONDS=${3:-40} ;;
+kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20} SL_SECONDS=${3:-40} ;;
 kombilog)
   for f in $P/kombi-log.old.txt $P/kombi-log.txt; do
     echo "== $f ($( [ -f $f ] && wc -l < $f || echo 0) lines)"; cat $f 2>/dev/null
@@ -311,5 +315,5 @@ savelog)
   fi
   sync 2>/dev/null
   echo "done: $o. Wait 5 s before pulling the stick out." ;;
-*) sed -n 2,43p /var/opt/hudsport/sport.sh ;;
+*) sed -n 2,42p /var/opt/hudsport/sport.sh ;;
 esac

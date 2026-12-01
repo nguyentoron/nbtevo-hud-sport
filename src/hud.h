@@ -19,7 +19,12 @@ enum {
     /* not used: ImageRemoveItem 0x21F refused 3-, 4- and 5-byte payloads (Error 05, invalid length) in the car */
 };
 /* 6WA instances (this car): 1 the panel, 2 street, 3 distance, 4 unit (texts), 5 and 6 the picture (126 x 77) */
-enum { HUD_FRAME = 1, HUD_STREET = 2, HUD_DIST = 3, HUD_UNIT = 4, HUD_BUF_A = 5, HUD_BUF_B = 6, HUD_LANE_A = 9, HUD_LANE_B = 10 };
+enum { HUD_FRAME = 1, HUD_STREET = 2, HUD_DIST = 3, HUD_UNIT = 4, HUD_LANE_A = 9, HUD_LANE_B = 10 };
+/* the picture's two buffers: 5 and 6; a hand run may draw into other surfaces instead (SP_BUFS, e.g. 16,19: the
+   250 x 116 surfaces that do not show on the HUD, perhaps on the cluster's own screen) */
+extern u16 g_buf_a, g_buf_b;
+#define HUD_BUF_A g_buf_a
+#define HUD_BUF_B g_buf_b
 enum { HUD_OP_CALL = 6, HUD_OP_ERRORACK = 9, HUD_OP_PROCESSINGACK = 0xA, HUD_OP_RESULTACK = 0xD, HUD_OP_ERROR = 0xF };
 
 struct hud_call {

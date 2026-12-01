@@ -96,7 +96,8 @@ int hud_clear_seq(struct hud_call *c)
     return 7;
 }
 
-int g_hud_max = HUD_BUF_B; /* the highest handle allowed: raised only by the surface probe (sport.sh probe) */
+u16 g_buf_a = 5, g_buf_b = 6;
+int g_hud_max = 6; /* the highest handle allowed: raised only by the surface probe (sport.sh probe) */
 
 int hud_call_ok(const struct hud_call *c)
 {

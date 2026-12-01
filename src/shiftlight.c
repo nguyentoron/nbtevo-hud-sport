@@ -1947,7 +1947,7 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         g_hud_max = HUD_LANE_B;
     {
         u32 w = 0, ht = 0, lw = 0, lh = 0;
-        if (!K.box_set && K.large == 6) { /* photo: the whole buffer's width (176 on an F30, as the scan answered), 70 px high:
+        if (!K.box_set && K.large == 6 && g_buf_a == 5) { /* photo: the whole buffer's width (176 on an F30, as the scan answered), 70 px high:
             what another F30's photo shows; the measured size (120 x 72 at times) would make it small again */
             hud_measure(HUD_BUF_A, &w, &ht);
             K.box[2] = 120; /* the only surface that shows on the F30 HUD: 120 x 72 (hud-tool, 2026-12-01) */
@@ -2252,6 +2252,26 @@ static int run_sport(void)
     char b[160];
     g_dir = env_str("SL_DIR", SLP_DIR);
     g_gap_us = env_num("SL_GAP", 20, 5, 200) * 1000u;
+    {   /* SP_BUFS=a,b: draw the sport HUD / tyre screen into surfaces a and b instead of 5 and 6 */
+        const char *q = getenv("SP_BUFS");
+        u32 a = 0, c = 0;
+        if (q && *q) {
+            while (*q >= '0' && *q <= '9')
+                a = a * 10 + (u32)(*q++ - '0');
+            if (*q == ',')
+                q++;
+            while (*q >= '0' && *q <= '9')
+                c = c * 10 + (u32)(*q++ - '0');
+            if (a < 5 || c < 5 || a > 0x40 || c > 0x40 || a == c) {
+                out("shiftlight: SP_BUFS must be two different surfaces 5..64, e.g. 16,19\n");
+                return 2;
+            }
+            g_buf_a = (u16)(a < c ? a : c); /* hud_call_ok wants the lower one as A */
+            g_buf_b = (u16)(a < c ? c : a);
+            g_hud_max = g_buf_b;
+            OUTF("shiftlight: drawing into surfaces %u and %u instead of 5 and 6\n", g_buf_a, g_buf_b);
+        }
+    }
     if (g_bad_env)
         return 2;
     memset(&cfg, 0, sizeof cfg);

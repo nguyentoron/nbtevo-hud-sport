@@ -27,6 +27,8 @@ echo  13. Xem thu MAN HINH AP SUAT LOP tren HUD (so gia, 30 giay)
 echo  14. Ghi tin MOST cua DONG HO trong 90 giay (chi doc). Trong luc do: doi HUD
 echo        Tieu chuan / M View vai lan, doi Comfort/Sport/Sport+, roi gui file ket qua
 echo  15. Lay LOG DONG HO tu ghi (khong can lam gi them, chi doc)
+echo  16. Ve VONG TUA (so gia) vao vung lon 250x116 - NHIN MAN HINH DONG HO va HUD, 40 giay
+echo  17. Ve AP SUAT LOP (so gia) vao vung lon 250x116 - NHIN MAN HINH DONG HO va HUD, 40 giay
 echo   0. Thoat
 echo ============================================================
 set C=
@@ -46,8 +48,22 @@ if "%C%"=="12" set CMD=tyre& goto go
 if "%C%"=="13" set CMD=tyredemo 30& goto go
 if "%C%"=="14" set CMD=trace 90& goto go
 if "%C%"=="15" set CMD=kombilog& goto go2
+if "%C%"=="16" goto kv
+if "%C%"=="17" goto kt
 if "%C%"=="0" goto :eof
 goto menu
+:kv
+set Z=
+set /p Z=Cap vung (Enter = 19,20; thu them 16,19 hoac 16,20): 
+if "%Z%"=="" set Z=19,20
+set CMD=kombidemo %Z% 40
+goto go
+:kt
+set Z=
+set /p Z=Cap vung (Enter = 19,20; thu them 16,19 hoac 16,20): 
+if "%Z%"=="" set Z=19,20
+set CMD=kombityre %Z% 40
+goto go
 :one
 set Z=
 set /p Z=So vung (vd 13): 
