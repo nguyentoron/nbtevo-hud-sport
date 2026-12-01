@@ -15,6 +15,15 @@
  *   state "nav"    as "hud", the BMW navigation guides (car file "nav 1", its own 82 drawing calls)
  *   state "off"    the HUD switched off in iDrive: like "mview" (the picture on the cluster's screen)
  *
+ * Pictures (ImageAddBitmap 0xC05), SIM_BMP= the unknowns, one model each:
+ *   show      every surface takes a picture of its exact size, and the visible ones show it
+ *   hide      every surface takes it (ResultAck) and none shows it (JayJay3071's 6WB: only road-icon surfaces show)
+ *   roadicon  as hide, but during guidance (state "nav") the navigation's road-icon surfaces 24/25 exist (184 x 89, the
+ *             HUD_AUFLOESUNG 2 size) and show pictures
+ *   hdr       pictures need header byte 4 = 1 (else ErrorAck 06 04), then as show
+ * Timing as in the car: ~8 ms an answer, pictures at ~18 KB/s, ProcessingAck first for big ones; with transmission
+ * type 0 more than 6000 bytes is ErrorAck 0C 01 (segmentation), as JayJay3071 saw.
+ *
  * With SIM_CAR=1 the model also plays the car: rpm (05.00 CD0, 10 a second), gear and mode in the car file, as the
  * plugin writes it, for SL_MODE=service runs (the iDrive app as it runs in the car).
  *
@@ -28,10 +37,11 @@
 #include <time.h>
 #include <unistd.h>
 #include "../src/dsi.h"
+typedef unsigned long long u64sz;
 
 #define SELF 0x2064
 #define KOMBI 0x0101
-#define NH 33
+#define NH 65
 #define MAXSH 400
 
 struct shape {
@@ -53,7 +63,7 @@ static struct surf g_s[NH];
 static u32 g_t0;
 static char g_state[16] = "hud", g_last_state[16] = "";
 static FILE *g_out;
-static u32 g_calls, g_refused;
+static u32 g_calls, g_refused, g_tx;
 
 static u32 now_ms(void)
 {
@@ -84,9 +94,16 @@ static void cur_state(char *st)
     }
 }
 
+static const char *bmp_mode(void) { return getenv("SIM_BMP") ? getenv("SIM_BMP") : "show"; }
+
 static void size_of(const char *st, int h, int *w, int *ht)
 {
     *w = *ht = 0;
+    if (!strcmp(bmp_mode(), "roadicon") && !strcmp(st, "nav") && (h == 24 || h == 25)) {
+        *w = 184;
+        *ht = 89;
+        return;
+    }
     if (!strcmp(st, "gone"))
         return;
     if (!strcmp(st, "mview") || !strcmp(st, "off")) {
@@ -108,6 +125,9 @@ static void size_of(const char *st, int h, int *w, int *ht)
     }
     else if (h == 9 || h == 10) { *w = 184; *ht = 17; }
     else if (h == 16 || h == 19 || h == 20) { *w = 250; *ht = 116; }
+    else if (h == 13) { *w = 32; *ht = 22; }          /* car scan 2026-12-01 20:04 */
+    else if (h == 21 || h == 22) { *w = 14; *ht = 54; }
+    else if (h == 23) { *w = 39; *ht = 39; }
 }
 
 static void deliver_from(u16 src, u16 tgt, u8 fb, u16 fkt, u8 op, const u8 *p, u32 n)
@@ -153,6 +173,8 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
     u8 ans[8];
     cur_state(st);
     g_calls++;
+    if (!getenv("SIM_FAST"))
+        usleep(3000); /* the cluster's answer time (car: a few ms) */
     if (!strcmp(st, "gone") || h < 0 || h >= NH) {
         static const u8 err[4] = { 0x05, 0, 0, 0 };
         g_refused++;
@@ -162,6 +184,24 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
     if (fkt == 0xC05) { /* ImageAddBitmap: [h][x][y][4 header][NBT_RLE32]; the picture must be the surface's size */
         int w, ht, at = 10, k = 0, total;
         u32 *px;
+        if (!getenv("SIM_FAST"))
+            usleep((useconds_t)(8000 + (u64sz)n * 1000000 / 18000));
+        if (n > 1500) {
+            static const u8 none[1] = { 0 };
+            deliver(fkt, 0xA, none, 0); /* ProcessingAck */
+        }
+        if ((int)n > (getenv("SIM_SEG") ? atoi(getenv("SIM_SEG")) : 6000) && !g_tx) {
+            static const u8 err[4] = { 0x0C, 0x01, 0, 0 };
+            g_refused++;
+            deliver(fkt, 0xF, err, 4);
+            return;
+        }
+        if (!strcmp(bmp_mode(), "hdr") && n >= 10 && p[9] != 1) {
+            static const u8 err[4] = { 0x06, 0x04, 0, 0 };
+            g_refused++;
+            deliver(fkt, 0xF, err, 4);
+            return;
+        }
         size_of(st, h, &w, &ht);
         total = w * ht;
         if (n < 11 || total <= 0) {
@@ -302,7 +342,9 @@ static void *snapper(void *arg)
                 int hh;
                 fprintf(g_out, " #B");
                 for (hh = 1; hh < NH; hh++)
-                    if (g_s[hh].vis && g_s[hh].bmp)
+                    if (g_s[hh].vis && g_s[hh].bmp &&
+                        (!strcmp(bmp_mode(), "show") || !strcmp(bmp_mode(), "hdr") ||
+                         (!strcmp(bmp_mode(), "roadicon") && (hh == 24 || hh == 25))))
                         fprintf(g_out, " %d", hh);
             }
             { /* the second layout (frame 16, pictures 19/20) when shown */
@@ -393,8 +435,11 @@ int dsi_tunnel_request(const u8 *uds, u32 n, u8 *reply, u32 cap, u32 *len, u32 t
 }
 int dsi_send_tx(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n, u32 tx)
 {
-    (void)tx;
-    return dsi_send(dst, fb, inst, fkt, op, p, n);
+    int r;
+    g_tx = tx;
+    r = dsi_send(dst, fb, inst, fkt, op, p, n);
+    g_tx = 0;
+    return r;
 }
 int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n)
 {

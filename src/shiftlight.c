@@ -2607,21 +2607,29 @@ static int run_sport(void)
         return 0;
     }
     if (env_num("SP_BMP", 0, 0, 1)) { /* ImageAddBitmap on each surface: a test card the surface's size, SP_EACH s */
-        static u16 hs[32] = { 5, 6, 7, 8, 11, 14, 15, 16, 19, 20, 9, 1, 22, 23, 24, 25, 17, 18, 12, 13 };
-        u32 each = env_num("SP_EACH", 8, 2, 60), nh = 20, k, t0, w, ht, bytes;
+        /* Made to get the most out of one run in the car: every surface's size first (1..64), then on each one with
+           a size a test card; refused with a parameter error -> the other header forms; refused as too big for one
+           message -> transmission type 1; at the end a small card (32 x 16) at (4, 4) on the first surface that took
+           one (does the cluster take pieces, for fast updates?), and a summary table. */
+        static u16 hs[64];
+        static const u8 hdrs[6][4] = { { 1, 1, 0, 0 }, { 1, 1, 0, 1 }, { 1, 1, 0, 2 }, { 1, 1, 0, 0x80 }, { 1, 0, 0, 0 },
+                                       { 0, 1, 0, 0 } };
+        static u32 rw[64], rh[64], rbytes[64];
+        static int rop[64], rhdr[64], rtx[64];
+        u32 each = env_num("SP_EACH", 8, 2, 60), nh = 0, k, t0, w, ht, bytes = 0, first_ok = 0;
+        int best = 0;
         const char *lst = getenv("SP_HANDLES");
         struct hud_call c[3];
         bmp_env();
         g_hud_max = 0x40;
         if (lst && *lst) {
             u32 v = 0, got = 0;
-            nh = 0;
             for (;; lst++) {
                 if (*lst >= '0' && *lst <= '9') {
                     v = v * 10 + (u32)(*lst - '0');
                     got = 1;
                 } else {
-                    if (got && v >= 1 && v <= 0x40 && nh < 32)
+                    if (got && v >= 1 && v <= 0x40 && nh < 64)
                         hs[nh++] = (u16)v;
                     v = 0;
                     got = 0;
@@ -2629,45 +2637,93 @@ static int run_sport(void)
                         break;
                 }
             }
+        } else {
+            for (k = 1; k <= 64; k++)
+                hs[nh++] = (u16)k;
         }
         OUTF("hudsport: bitmap probe: %u surfaces, %u s each, header %02x %02x %02x %02x, transmission %u\n", nh, each,
              g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx);
         clear_hud();
         hud_vis(&c[0], HUD_FRAME, 1);
         hud_send(&c[0], 1000, 0, 0);
+        out("SIZES:");
+        for (k = 0; k < nh; k++) {
+            rw[k] = rh[k] = 0;
+            rop[k] = -9;
+            hud_measure(hs[k], &rw[k], &rh[k]);
+            if (rw[k] && rh[k])
+                OUTF(" %u=%ux%u", hs[k], rw[k], rh[k]);
+        }
+        out("\n");
         for (k = 0; k < nh && !g_stop; k++) {
             u16 h = hs[k];
-            int op;
-            w = ht = 0;
-            if (!hud_measure(h, &w, &ht) || w < 4 || ht < 4) {
-                OUTF("BMP %u: no size (%u x %u): skipped\n", h, w, ht);
+            int op = -1, v = 0, vi, tx = (int)g_bmp_tx;
+            w = rw[k];
+            ht = rh[k];
+            if (w < 4 || ht < 4 || w > BMP_MAX_W || ht > BMP_MAX_H)
                 continue;
-            }
             bmp_test_card(&g_bmp, (int)w, (int)ht, h);
-            op = hud_bitmap(h, &g_bmp, 2000, &bytes);
-            if (op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) {
-                OUTF("BMP %u: %u x %u, %u bytes: REFUSED op %x data %02x %02x %02x %02x\n", h, w, ht, bytes, op, g_err_p[0],
-                     g_err_p[1], g_err_p[2], g_err_p[3]);
-                if (g_err_p[0] == 0x0C && g_bmp_tx == 0) { /* segmentation: again with transmission type 1 */
-                    g_bmp_tx = 1;
-                    op = hud_bitmap(h, &g_bmp, 2000, &bytes);
-                    OUTF("BMP %u: again with transmission 1: op %x\n", h, op);
-                    g_bmp_tx = 0;
+            for (vi = 0; vi < 6; vi++) { /* header forms, the one that worked last first */
+                int i;
+                v = vi == 0 ? best : vi <= best ? vi - 1 : vi;
+                if (vi && !(rop[k] == HUD_OP_ERRORACK || rop[k] == HUD_OP_ERROR))
+                    break;
+                if (vi && g_err_p[0] != 0x06) /* only a parameter error asks for another header */
+                    break;
+                for (i = 0; i < 4; i++)
+                    g_bmp_hdr[i] = hdrs[v][i];
+                g_bmp_tx = (u32)tx;
+                op = hud_bitmap(h, &g_bmp, 3000, &bytes);
+                if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && g_err_p[0] == 0x0C && !g_bmp_tx) {
+                    g_bmp_tx = 1; /* segmentation: transmission type 1 */
+                    op = hud_bitmap(h, &g_bmp, 3000, &bytes);
                 }
-            } else {
-                OUTF("BMP %u: %u x %u, %u bytes: answer op %x%s\n", h, w, ht, bytes, op,
-                     op == HUD_OP_RESULTACK ? " (accepted) - LOOK: where is the card with this number?" : "");
+                rop[k] = op;
+                rhdr[k] = v;
+                rtx[k] = (int)g_bmp_tx;
+                rbytes[k] = bytes;
+                OUTF("BMP %u: %u x %u, %u bytes, header %02x%02x%02x%02x, tx %u: %s op %x (%02x %02x %02x %02x)\n", h, w, ht,
+                     bytes, hdrs[v][0], hdrs[v][1], hdrs[v][2], hdrs[v][3], g_bmp_tx,
+                     op == HUD_OP_RESULTACK ? "ACCEPTED - LOOK at the HUD and the cluster for this number;" : "refused", op,
+                     g_err_p[0], g_err_p[1], g_err_p[2], g_err_p[3]);
+            }
+            if (rop[k] == HUD_OP_RESULTACK) {
+                best = rhdr[k];
+                if (!first_ok)
+                    first_ok = k + 1;
             }
             hud_vis(&c[0], h, 1);
             hud_send(&c[0], 1000, 0, 0);
-            t0 = now_us();
-            while (!g_stop && now_us() - t0 < each * 1000000u) {
-                g_alive_us = now_us();
-                usleep(50000);
+            if (rop[k] == HUD_OP_RESULTACK) {
+                t0 = now_us();
+                while (!g_stop && now_us() - t0 < each * 1000000u) {
+                    g_alive_us = now_us();
+                    usleep(50000);
+                }
             }
             hud_remove_all(&c[1], h);
             hud_send(&c[1], 1000, 0, 0);
         }
+        if (first_ok && !g_stop) { /* a piece: 32 x 16 at (4, 4) */
+            u32 i = first_ok - 1;
+            int op, j;
+            u16 h = hs[i];
+            for (j = 0; j < 4; j++)
+                g_bmp_hdr[j] = hdrs[rhdr[i]][j];
+            g_bmp_tx = (u32)rtx[i];
+            bmp_test_card(&g_bmp, 32, 16, h);
+            op = hud_bitmap(h, &g_bmp, 3000, &bytes); /* at 0,0 first: the size rule */
+            OUTF("PIECE %u: 32 x 16 at 0,0: %s op %x (%02x %02x)\n", h, op == HUD_OP_RESULTACK ? "accepted" : "refused", op,
+                 g_err_p[0], g_err_p[1]);
+        }
+        out("SUMMARY (surface: size, result, header form, transmission, bytes):\n");
+        for (k = 0; k < nh; k++)
+            if (rop[k] != -9)
+                OUTF("  %2u: %3u x %3u  %-8s form %d  tx %d  %u bytes\n", hs[k], rw[k], rh[k],
+                     rop[k] == HUD_OP_RESULTACK ? "accepted" : rop[k] == -1 ? "no answer" : "refused", rhdr[k], rtx[k],
+                     rbytes[k]);
+        out("Which of the accepted numbers did you SEE, and where (HUD / cluster)? That surface is the one for pictures.\n"
+            "The card's bars are, left to right: RED GREEN BLUE YELLOW CYAN MAGENTA. Other colours = wrong byte order.\n");
         clear_hud();
         dsi_stop();
         return 0;
@@ -2701,6 +2757,11 @@ static int run_sport(void)
             bmp_init(&g_bmp, (int)w, (int)ht, 0);
             bmp_from_calls(&g_bmp, G.c, G.n, HUD_BUF_A, pal, 16, 16);
             op = hud_bitmap(h, &g_bmp, 1500, &bytes);
+            if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && g_err_p[0] == 0x0C && !g_bmp_tx) {
+                g_bmp_tx = 1; /* too big for one message: transmission type 1 from now on */
+                out("hudsport: segmentation error: transmission type 1 from now on\n");
+                op = hud_bitmap(h, &g_bmp, 1500, &bytes);
+            }
             frames++;
             tsum += now_us() - t;
             { /* SP_FPS pictures a second at most (default 5: ~3 KB each, MOST carries ~15-19 KB/s of them) */

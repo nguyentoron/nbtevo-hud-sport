@@ -87,3 +87,15 @@ perspective. Full colour (red, green, cyan), smooth fonts with Vietnamese accent
 Measured against the speed digits, the pictures are about 170–195 × 72–90 HUD pixels, close to `HUD_AUFLOESUNG`
 aufloesung_2 = 184 × 89 ("L7 HUD"), against the 120 × 72 polygon picture. Next: ImageAddBitmap (0xC05) on every
 surface (hud-tool 19, `sport.sh bmp`), then the screens rendered as pictures (`src/bitmap.c`, `sport.sh bmpsport`).
+
+## Picture probe, simulated (2026-12-02)
+
+The simulator now models the unknowns of ImageAddBitmap (SIM_BMP): `show` (pictures show), `hide` (taken, never
+shown, as on JayJay3071's 6WB), `roadicon` (only the navigation's 184 × 89 road-icon surfaces, during guidance, show
+them), `hdr` (another header form needed); and the car's timing (answers in a few ms, pictures at ~18 KB/s,
+ProcessingAck first, Error 0C 01 above ~6 KB on transmission type 0). The probe (`sport.sh bmp`, hud-tool 19) gets the
+answer in every model: it measures every surface 1..64, tries the header forms on a parameter error, switches to
+transmission type 1 on a segmentation error, and prints a summary. `show` and `hide` give the same log: only the
+driver's eyes tell them apart. Bitmap rev screen at the car's bandwidth: 120 × 72 ≈ 1.5 KB, 208 × 149 ≈ 3.3 KB, both
+5 pictures a second. The draft pages (`design/pages.py`, 184 × 89): 10–14 KB anti-aliased (≈ 1.5 a second), 4–6 KB
+without anti-aliasing (3–4 a second): smooth pages for slow values (tyres, temperatures), plain ones for the revs.
