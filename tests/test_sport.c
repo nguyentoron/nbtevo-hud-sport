@@ -92,7 +92,9 @@ int main(int argc, char **argv)
         return wide_run(argv[1]);
     if (getenv("TYRES")) {
         static const int pr[4] = { 230, 230, 240, 190 }, te[4] = { 28, 29, 31, 35 };
-        if (getenv("BOX176"))
+        if (getenv("BOXW"))
+            sp_init(&H, 0, 0, atoi(getenv("BOXW")), atoi(getenv("BOXH")), 6, 8, 7);
+        else if (getenv("BOX176"))
             sp_init(&H, 0, 0, 176, 126, 6, 8, 7); /* the cluster's screen (HUD in M View) */
         else
             sp_init(&H, 0, 0, 120, 72, 6, 8, 7);
@@ -106,7 +108,9 @@ int main(int argc, char **argv)
         printf("tyres: %d calls\n", H.n);
         return 0;
     }
-    if (getenv("BOX120"))
+    if (getenv("BOXW"))
+        sp_init(&H, 0, 0, atoi(getenv("BOXW")), atoi(getenv("BOXH")), 6, 8, 7);
+    else if (getenv("BOX120"))
         sp_init(&H, 0, 0, 120, 72, 6, 8, 7); /* the size measured on the car at demo time */
     else if (getenv("BOXF30"))
         sp_init(&H, 0, 0, 120, 72, 6, 8, 7); /* the photo layout's box */

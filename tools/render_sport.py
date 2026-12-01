@@ -24,7 +24,7 @@ for line in open(sys.argv[1]):
         pts = [(int(p[i*8:i*8+4], 16), int(p[i*8+4:i*8+8], 16)) for i in range(k)]
         bufs[b].append((fill[b], pts))
 import os
-S = 5; W, H = (176, 126) if os.environ.get('KOMBI') else (120, 72) if os.environ.get('F30') else (126, 77); cols = 3
+S = 5; W, H = (int(os.environ['RW']), int(os.environ['RH'])) if os.environ.get('RW') else (176, 126) if os.environ.get('KOMBI') else (120, 72) if os.environ.get('F30') else (126, 77); cols = 3
 rows = (len(snaps) + cols - 1) // cols
 out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{cols*(W*S+30)+10}" height="{rows*(H*S+50)+10}">'
        '<rect width="100%" height="100%" fill="#26282b"/>']
