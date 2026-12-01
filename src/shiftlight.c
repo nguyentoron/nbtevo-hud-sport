@@ -413,6 +413,22 @@ static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
     return g_call_done ? g_call_op : -1;
 }
 
+static u32 bmp_err(void);
+/* the car (F80 6WA): tx 0 above ~2 KB is refused 0c 01, and the next message after that is refused 0c 01 too
+   (its reassembly still busy); so tx 1, and up to 3 tries while the answer is a segmentation error */
+static int hud_bitmap_try(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
+{
+    int op = -1, k;
+    for (k = 0; k < 3; k++) {
+        op = hud_bitmap(h, b, wait_ms, bytes);
+        if (!((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C))
+            break;
+        g_bmp_tx = 1;
+        usleep(300000);
+    }
+    return op;
+}
+
 /* an ErrorAck's code and info: HUDTerminal puts the handle first (00 05 06 04), the network layer does not (0c 01) */
 static u32 bmp_err(void)
 {
@@ -2638,11 +2654,9 @@ static int run_sport(void)
         hud_vis(&c[0], h, 1);
         hud_send(&c[0], 1000, 0, 0);
         bmp_test_card(&g_bmp, (int)w, (int)ht, g_bmp_hdr[0]);
-        op = hud_bitmap(h, &g_bmp, 3000, &bytes);
-        if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C && !g_bmp_tx) {
+        if (!getenv("SP_TX"))
             g_bmp_tx = 1;
-            op = hud_bitmap(h, &g_bmp, 3000, &bytes);
-        }
+        op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
         OUTF("SCAN start: header %02x%02x%02x%02x tx %u, %u bytes: %s %04x\n", g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2],
              g_bmp_hdr[3], g_bmp_tx, bytes, op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused",
              op == HUD_OP_RESULTACK ? 0 : bmp_err());
@@ -2659,7 +2673,7 @@ static int run_sport(void)
                     continue;
                 g_bmp_hdr[idx] = (u8)v;
                 bmp_test_card(&g_bmp, (int)w, (int)ht, g_bmp_hdr[0]);
-                op = hud_bitmap(h, &g_bmp, 2000, &bytes);
+                op = hud_bitmap_try(h, &g_bmp, 2000, &bytes);
                 g_alive_us = now_us();
                 e = op == HUD_OP_RESULTACK ? 0 : op == -1 ? 0xFFFF : bmp_err();
                 if (e != bad) {
@@ -2763,11 +2777,7 @@ static int run_sport(void)
                 for (i = 0; i < 4; i++)
                     g_bmp_hdr[i] = hdrs[v][i];
                 g_bmp_tx = (u32)tx;
-                op = hud_bitmap(h, &g_bmp, 3000, &bytes);
-                if ((op == HUD_OP_ERRORACK || op == HUD_OP_ERROR) && (bmp_err() >> 8) == 0x0C && !g_bmp_tx) {
-                    g_bmp_tx = 1; /* segmentation: transmission type 1 */
-                    op = hud_bitmap(h, &g_bmp, 3000, &bytes);
-                }
+                op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
                 rop[k] = op;
                 rhdr[k] = v;
                 rtx[k] = (int)g_bmp_tx;

@@ -95,6 +95,7 @@ static void cur_state(char *st)
     }
 }
 
+static int g_seg_stuck;
 static const char *bmp_mode(void) { return getenv("SIM_BMP") ? getenv("SIM_BMP") : "show"; }
 
 static void size_of(const char *st, int h, int *w, int *ht)
@@ -191,8 +192,9 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
             static const u8 none[1] = { 0 };
             deliver(fkt, 0xA, none, 0); /* ProcessingAck */
         }
-        if ((int)n > (getenv("SIM_SEG") ? atoi(getenv("SIM_SEG")) : 6000) && !g_tx) {
+        if (((int)n > (getenv("SIM_SEG") ? atoi(getenv("SIM_SEG")) : 6000) && !g_tx) || g_seg_stuck) {
             static const u8 err[4] = { 0x0C, 0x01, 0, 0 };
+            g_seg_stuck = !g_seg_stuck && !strcmp(bmp_mode(), "car"); /* the car: the next one fails too */
             g_refused++;
             deliver(fkt, 0xF, err, 4);
             return;
