@@ -2636,15 +2636,17 @@ static int run_sport(void)
            10..15: no packets at all (uncompressed 16-bit, 58000 bytes for 250 x 116, ~3 s each).
            16..19: one colour over the whole surface with the number cut out in black: white RLE32, white RLE16,
            red RLE32, red RLE16 565 -- does even a plain fill come out clean? SP_VARS picks (default 16-19,10-15). */
-        static const char *names[20] = { "RLE32 A B G R", "RLE16 ARGB4444 BE", "RLE16 ARGB4444 LE", "RLE16 RGB565 BE",
+        static const char *names[22] = { "RLE32 A B G R", "RLE16 ARGB4444 BE", "RLE16 ARGB4444 LE", "RLE16 RGB565 BE",
                                           "RLE16 RGB565 LE", "RLE16 ARGB1555 BE", "RLE16 ARGB1555 LE", "RLE32 A R G B",
                                           "RLE32 R G B A", "RLE32 B G R A", "RAW ARGB4444 BE", "RAW ARGB4444 LE",
                                           "RAW RGB565 BE", "RAW RGB565 LE", "RAW ARGB1555 BE", "RAW ARGB1555 LE",
-                                          "WHITE fill RLE32", "WHITE fill RLE16 565", "RED fill RLE32", "RED fill RLE16 565" };
-        static const u8 fmts[20] = { BMPF_ABGR32, BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE,
+                                          "WHITE fill RLE32", "WHITE fill RLE16 565", "RED fill RLE32", "RED fill RLE16 565",
+                                          "RED|GREEN halves RLE32", "RED|GREEN halves RLE16 565" };
+        static const u8 fmts[22] = { BMPF_ABGR32, BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE,
                                      BMPF_ARGB1555, BMPF_ARGB1555_LE, BMPF_ARGB32, BMPF_RGBA32, BMPF_BGRA32,
                                      BMPF_ARGB4444, BMPF_ARGB4444_LE, BMPF_RGB565, BMPF_RGB565_LE, BMPF_ARGB1555,
-                                     BMPF_ARGB1555_LE, BMPF_ABGR32, BMPF_RGB565, BMPF_ABGR32, BMPF_RGB565 };
+                                     BMPF_ARGB1555_LE, BMPF_ABGR32, BMPF_RGB565, BMPF_ABGR32, BMPF_RGB565,
+                                     BMPF_ABGR32, BMPF_RGB565 };
         static u8 list[40];
         const char *lst = getenv("SP_VARS");
         u16 h = (u16)env_num("SP_BMPVAR", 0, 0, 0x40);
@@ -2667,7 +2669,7 @@ static int run_sport(void)
                 } else {
                     if (got) {
                         u32 a0 = rng ? from : v, i;
-                        for (i = a0; i <= v && i < 20 && nl < 40; i++)
+                        for (i = a0; i <= v && i < 22 && nl < 40; i++)
                             list[nl++] = (u8)i;
                     }
                     v = 0;
@@ -2700,7 +2702,10 @@ static int run_sport(void)
             int f = list[k], dh = (int)ht - 16;
             g_bmp_fmt = fmts[f];
             g_bmp_raw = f >= 10 && f <= 15;
-            if (f >= 16) {
+            if (f >= 20) { /* left half red, right half green, nothing else */
+                bmp_init(&g_bmp, (int)w, (int)ht, 0xFFFF0000u);
+                bmp_rect(&g_bmp, (int)(w >> 1), 0, (int)w, (int)ht, 0xFF00FF00u);
+            } else if (f >= 16) {
                 u32 col = f <= 17 ? 0xFFFFFFFFu : 0xFFFF0000u;
                 u32 tens = sl_udiv((u32)f, 10);
                 bmp_init(&g_bmp, (int)w, (int)ht, col);
@@ -2718,6 +2723,17 @@ static int run_sport(void)
             while (!g_stop && now_us() - t0 < each * 1000000u) {
                 g_alive_us = now_us();
                 usleep(50000);
+            }
+            if (env_num("SP_GAP", 0, 0, 10)) { /* an empty surface between them, so each one is told apart */
+                hud_vis(&c[1], h, 0);
+                hud_send(&c[1], 1000, 0, 0);
+                t0 = now_us();
+                while (!g_stop && now_us() - t0 < env_num("SP_GAP", 0, 0, 10) * 1000000u) {
+                    g_alive_us = now_us();
+                    usleep(50000);
+                }
+                hud_vis(&c[1], h, 1);
+                hud_send(&c[1], 1000, 0, 0);
             }
         }
         g_bmp_raw = 0;

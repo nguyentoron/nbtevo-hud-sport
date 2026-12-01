@@ -175,7 +175,7 @@ kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 bmp)   run sport SP_BMP=1 SP_EACH=${3:-8} ${2:+SP_HANDLES=$2} ;;
 bmpscan) run sport SP_BMPSCAN=${2:-5} SP_EACH=${3:-10} SP_BMPALL=1 ;;
-bmpvar) run sport SP_BMPVAR=${2:-19} SP_EACH=${3:-6} ${4:+SP_VARS=$4} ;;
+bmpvar) run sport SP_BMPVAR=${2:-19} SP_EACH=${3:-6} ${4:+SP_VARS=$4} ${5:+SP_GAP=$5} ;;
 bmp3)  run sport SP_BMP=1 SP_EACH=${2:-8} SP_BMPHDR=${3:-03010000} ;;
 bmpsport) [ -z "$2" ] && die "usage: sport.sh bmpsport <surface> [secs]"
        run sport SP_BMPSPORT=$2 SL_SECONDS=${3:-30} ;;
