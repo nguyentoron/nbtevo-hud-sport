@@ -2631,6 +2631,92 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
+    if (env_num("SP_BMPCLEAN", 0, 0, 0x40)) { /* one picture at a time on an EMPTY surface: SP_BMPCLEAN=<h> */
+        /* 2026-12-02: bmpsport and bmpvar never emptied 19 (clear_hud empties 5/6 only), so every photo after them
+           showed all earlier pictures (and old polygons) stacked. Here, before each picture: RemoveAllItems on 19 and
+           20, 20 hidden, then one picture of four bands (left|right colours: red|green, blue|white, yellow|cyan,
+           white|red), held SP_EACH s, then emptied again and SP_GAP s blank. Forms (SP_VARS, default 0-3):
+           0 RLE32 A B G R (the Bosch form), 1 RLE32 R G B A, 2 RLE16 RGB565 BE, 3 RLE16 ARGB4444 BE. */
+        static const u8 fm[4] = { BMPF_ABGR32, BMPF_RGBA32, BMPF_RGB565, BMPF_ARGB4444 };
+        static const char *nm[4] = { "RLE32 A B G R", "RLE32 R G B A", "RLE16 RGB565 BE", "RLE16 ARGB4444 BE" };
+        static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
+        static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
+        u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
+        u32 each = env_num("SP_EACH", 10, 2, 60), gap = env_num("SP_GAP", 3, 0, 10), w = 0, ht = 0, bytes = 0, t0, k, b;
+        const char *vs = getenv("SP_VARS");
+        int op;
+        struct hud_call c[4];
+        bmp_env();
+        g_hud_max = 0x40;
+        clear_hud();
+        if (!hud_measure(h, &w, &ht) || w < 8 || ht < 8 || w > BMP_MAX_W || ht > BMP_MAX_H) {
+            OUTF("CLEAN surface %u has no usable size (%u x %u)\n", h, w, ht);
+            dsi_stop();
+            return 0;
+        }
+        OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
+             ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
+        for (k = 0; k < 4 && !g_stop; k++) {
+            int f = (int)k;
+            if (vs && *vs) { /* a list of digits 0..3 */
+                const char *q = vs;
+                u32 i = 0;
+                f = -1;
+                for (; *q; q++)
+                    if (*q >= '0' && *q <= '3' && i++ == k)
+                        f = *q - '0';
+                if (f < 0)
+                    break;
+            }
+            hud_remove_all(&c[0], h);
+            hud_send(&c[0], 1000, 0, 0);
+            if (other) {
+                hud_remove_all(&c[0], other);
+                hud_send(&c[0], 1000, 0, 0);
+                hud_vis(&c[0], other, 0);
+                hud_send(&c[0], 1000, 0, 0);
+            }
+            hud_vis(&c[0], HUD_FRAME, 1);
+            hud_send(&c[0], 1000, 0, 0);
+            if (other) {
+                hud_vis(&c[0], 16, 1);
+                hud_send(&c[0], 1000, 0, 0);
+            }
+            hud_vis(&c[0], h, 1);
+            hud_send(&c[0], 1000, 0, 0);
+            g_bmp_fmt = fm[f];
+            g_bmp_raw = 0;
+            bmp_init(&g_bmp, (int)w, (int)ht, 0);
+            for (b = 0; b < 4; b++) {
+                int y0 = (int)sl_udiv(b * ht, 4), y1 = (int)sl_udiv((b + 1) * ht, 4);
+                bmp_rect(&g_bmp, 0, y0, (int)(w >> 1), y1, L[b]);
+                bmp_rect(&g_bmp, (int)(w >> 1), y0, (int)w, y1, R[b]);
+            }
+            op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
+            OUTF("CLEAN picture %u (%s): %u bytes, %s %04x\n", k + 1, nm[f], bytes,
+                 op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused", op == HUD_OP_RESULTACK ? 0 : bmp_err());
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < each * 1000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+            hud_remove_all(&c[0], h);
+            hud_send(&c[0], 1000, 0, 0);
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < gap * 1000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+        }
+        if (other) {
+            hud_remove_all(&c[0], other);
+            hud_send(&c[0], 1000, 0, 0);
+        }
+        out("CLEAN: photo each picture; a clean one is four bands, each split left|right in two colours\n");
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
     if (env_num("SP_BMPVAR", 0, 0, 0x40)) { /* picture forms one after another on surface h: SP_BMPVAR=<h> */
         /* 2026-12-02 car: type 03 takes everything and shows streaks for RLE32 and the RLE16 forms (0..9).
            10..15: no packets at all (uncompressed 16-bit, 58000 bytes for 250 x 116, ~3 s each).
