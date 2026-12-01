@@ -85,3 +85,16 @@ cp out/plugin/* kit/files/ ; cp headunit/sport.sh kit/files/
 ## Licence
 
 MIT, except `src/slplugin.cpp` (PolyForm Noncommercial 1.0.0) – details in `NOTICE`.
+
+## Simulator (no car needed)
+
+`sim/` runs the real worker on a computer against a model of the F30's cluster (sizes and answers as measured in the
+car): the HUD picture (120 × 72), M View (the picture moves to the cluster's screen, 176 × 126), the cluster losing its
+surfaces (Error 05) and a bigger HUD picture (208 × 149, `HUD_AUFLOESUNG` aufloesung_1).
+
+```
+sim/build.sh
+SIM_ROOT=/tmp/simroot SIM_OUT=/tmp/sim.txt SIM_SCRIPT="0:hud,10:mview,20:gone,24:hud,32:big" \
+  SL_MODE=sport SL_DEMO=1 SL_SECONDS=42 out/hudsim < /dev/null
+python3 sim/render_sim.py /tmp/sim.txt sim.gif [photo-of-the-cluster.jpg]
+```

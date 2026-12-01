@@ -202,7 +202,8 @@ static struct kc_rec g_kc[KC_N];
 static volatile u32 g_kc_w, g_kc_done, g_kc_lost;
 static volatile int g_kc_on;
 static const char *g_dir;
-static u16 g_frame2; /* SP_BUFS' third number: another layout's frame to show (0: none) */
+static u16 g_frame2;     /* SP_BUFS' third number: another layout's frame to show (0: none) */
+static u32 g_dev_end_us; /* a hand run's end (run_sport), over set-ups again (SV_RESIZE, SV_FAIL) */
 
 static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now);
 static u16 g_self;
@@ -1972,7 +1973,7 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         if (sp_wide() && hud_measure(HUD_LANE_A, &lw, &lh) && lw >= 60 && lh >= 10 && lw <= 600 && lh <= 100)
             sp_lane_box(&H, (int)lw, (int)lh);
         snprintf(b, sizeof b, "picture buffer %u x %u%s, box %d %d %d %d; lanes %u x %u%s", w, ht, K.box_set ? " (box from sport-box)" : "",
-                 K.box[0], K.box[1], K.box[2], K.box[3], lw, lh, kombi ? "; on the CLUSTER's screen (HUD in M View)" : "");
+                 K.box[0], K.box[1], K.box[2], K.box[3], lw, lh, kombi ? "; bigger than the HUD picture: drawn over all of it" : "");
         svc_event(b);
     }
     H.text_h = (u16)K.text_h;
@@ -2025,7 +2026,7 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         u32 now = now_us();
         int full = 0;
         g_alive_us = now;
-        if (g_stop || (dev && now - t0 >= secs * 1000000u)) {
+        if (g_stop || (dev && (g_dev_end_us ? (int)(now - g_dev_end_us) >= 0 : now - t0 >= secs * 1000000u))) {
             clear_hud();
             return SV_STOP;
         }
@@ -2052,13 +2053,22 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
                 u32 i;
                 for (i = 0; i < g_scan_n && i < SCAN_MAX; i++) {
                     const struct scan_ans *a = &g_scan[i];
+                    if (a->op == HUD_OP_ERROR || a->op == HUD_OP_ERRORACK) {
+                        /* the cluster refuses even the size question: its surfaces are gone (it slept, car 2026-12-01).
+                           When they come back they are empty: set up and draw again (the caller retries) */
+                        g_scan_on = 0;
+                        svc_event("the cluster refused ImageGetSize: its HUD surfaces are gone, setting up again");
+                        return SV_FAIL;
+                    }
                     if (a->op == HUD_OP_RESULTACK && a->len >= 6 && a->inst == 0 && (u16)(a->p[0] << 8 | a->p[1]) == HUD_BUF_A) {
                         u32 mw = (u32)(a->p[2] << 8 | a->p[3]), mh = (u32)(a->p[4] << 8 | a->p[5]);
                         int k = mw >= 150 && mw <= 400 && mh >= 90 && mh <= 300;
                         g_scan_on = 0;
                         if (mw && mh && k != kombi) {
                             snprintf(b, sizeof b, "the picture is now %u x %u: %s", mw, mh,
-                                     k ? "on the cluster's screen (HUD in M View): redrawn there" : "on the HUD again");
+                                     k ? "bigger than the HUD's 120 x 72 (M View: the cluster's screen; or a bigger HUD "
+                                         "picture): redrawn to fit"
+                                       : "the HUD's 120 x 72 again: redrawn");
                             svc_event(b);
                             return SV_RESIZE;
                         }
@@ -2745,9 +2755,19 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
-    do
+    g_dev_end_us = now_us() + env_num("SL_SECONDS", 300, 5, 86400) * 1000000u;
+    for (;;) {
         r = sp_session(&cfg, 1, (u8)white, c_day, c_night, &changes);
-    while (r == SV_RESIZE && !g_stop);
+        if (g_stop || (int)(now_us() - g_dev_end_us) >= 0 || (r != SV_RESIZE && r != SV_FAIL))
+            break;
+        if (r == SV_FAIL) { /* the surfaces are gone: ask again every 2 s until the cluster has them back */
+            u32 t = now_us();
+            while (!g_stop && now_us() - t < 2000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+        }
+    }
     snprintf(b, sizeof b, "sport HUD end (%s), %u changes, cluster answers %u, errors %u",
              r == SV_STOP ? "stopped, HUD cleared" : r == SV_ROUTE ? "a CarPlay route" : r == SV_NAV ? "BMW guidance"
              : r == SV_FOREIGN ? "another client draws" : r == SV_LOST ? "MOST link gone" : "the cluster refused the set-up",
