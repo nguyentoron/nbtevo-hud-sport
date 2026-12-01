@@ -17,6 +17,7 @@ echo   3. Hien MOT vung theo so (vd 16, 19, 20, 5, 9, 13, 22, 23) trong 20 giay
 echo   4. Hien CHU vao vung chu 2, 3 hoac 4 trong 20 giay
 echo   5. Xoa sach HUD
 echo   6. Bat lai HUD the thao (sau khi kiem tra xong)
+echo  18. KHOI DONG LAI iDrive + bat HUD (khi HUD mat, so 6 khong an; man hinh tat ~1 phut)
 echo   7. Thu 16 mau (dong chu ghi MAU so; ghi lai so nao KHONG hien khoi nao, so nao trang)
 echo   8. Theo doi 40 giay: trong luc do MO DANH SACH BAI HAT tren HUD vai lan (nut cuon vo lang)
 echo   9. Tim ten du lieu AP SUAT LOP trong iDrive (vai phut, khong ve gi)
@@ -48,6 +49,7 @@ if "%C%"=="12" set CMD=tyre& goto go
 if "%C%"=="13" set CMD=tyredemo 30& goto go
 if "%C%"=="14" set CMD=trace 90& goto go
 if "%C%"=="15" set CMD=kombilog& goto go2
+if "%C%"=="18" set CMD=restart& goto go2
 if "%C%"=="16" goto kv
 if "%C%"=="17" goto kt
 if "%C%"=="0" goto :eof

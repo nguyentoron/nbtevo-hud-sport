@@ -16,6 +16,7 @@
 #   ksh /var/opt/hudsport/sport.sh trace [secs]      every MOST message for a while (to look for other car data)
 #   ksh /var/opt/hudsport/sport.sh kombidemo [a,b] [secs]  the rev screen (demo) in surfaces a,b (default 19,20: 250 x 116,
 #                                                    not on the HUD: on the cluster's screen?) instead of 5,6; kombityre: tyres
+#   ksh /var/opt/hudsport/sport.sh restart           app on, then iDrive restarted (appreset): the HUD surfaces are set up again
 #   ksh /var/opt/hudsport/sport.sh kombilog          the cluster log the worker keeps by itself (this run and the last)
 #   Options before the command:  GEAR=3 MODE=4 (fixed values for live)  BOX=x,y,w,h  SOFT=90 HARD=160
 #                                GAP=20 (ms between HUD calls; more if the cluster refuses calls)
@@ -234,6 +235,22 @@ uninstall)
   mkdir -p $BK && mv $P $BK/ShiftLight-$t && echo "moved to $BK/ShiftLight-$t. Restart iDrive (hold the volume knob)."
   ;;
 on)    [ -d $P ] && echo > $P/on && echo "the app's switch \"on\" set again: the sport HUD comes back (if not: untick and tick Shift light, or restart iDrive)" ;;
+restart)
+  # the app's switch on, then iDrive restarted the head unit's own way (OnOffDSICommander appreset, as st1ng's installer does):
+  # the navigation sets the cluster's HUD surfaces up again and the app starts with them
+  [ -d $P ] && echo > $P/on && echo > $P/sport-hud
+  ONOFF=
+  for f in /opt/core/bin/OnOffDSICommander /opt/car/bin/OnOffDSICommander; do [ -z "$ONOFF" ] && [ -f $f ] && ONOFF=$f; done
+  sync 2>/dev/null
+  if [ -n "$ONOFF" ]; then
+    echo "restarting iDrive ($ONOFF appreset): the screen goes dark, the BMW logo comes back in about 1 minute. The SSH link closes."
+    $ONOFF appreset
+  elif [ -f /net/hu-jacinto/opt/car/bin/OnOffDSICommander ]; then
+    echo "restarting iDrive (hu-jacinto OnOffDSICommander appreset): back in about 1 minute. The SSH link closes."
+    on -f hu-jacinto /opt/car/bin/OnOffDSICommander appreset
+  else
+    die "no OnOffDSICommander on this head unit: restart iDrive by hand (hold the volume knob until the screen goes dark)"
+  fi ;;
 shiftlight) [ -d $P ] && rm -f $P/sport-hud && echo "sport HUD off: untick and tick Shift light (or restart iDrive)" ;;
 sporthud)   [ -d $P ] && echo > $P/sport-hud && echo "sport HUD on: untick and tick Shift light (or restart iDrive)" ;;
 set)
@@ -315,5 +332,5 @@ savelog)
   fi
   sync 2>/dev/null
   echo "done: $o. Wait 5 s before pulling the stick out." ;;
-*) sed -n 2,42p /var/opt/hudsport/sport.sh ;;
+*) sed -n 2,43p /var/opt/hudsport/sport.sh ;;
 esac
