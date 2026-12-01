@@ -157,13 +157,29 @@ props)
   eval "$HMI_ENV SL_MODE=strings SL_FILES=\"$files\" LD_PRELOAD=$DEV/hudsport-worker.so /bin/cat" < /dev/null
   ;;
 grabrle)
-  # the head unit's own picture encoder (CGVRLE16/32Compressor), so the cluster's 16-bit form can be read from it
-  echo "searching for the files with the picture encoder (a few minutes) ..."
+  # the head unit's own picture encoder (CGVRLE16/32Compressor), so the cluster's 16-bit form can be read from it.
+  # No find on every node (the first try found nothing in seconds): a ksh walk.
+  echo "searching for the files with the picture encoder (several minutes) ..."
+  echo "find: $(which find 2>&1)  grep: $(which grep 2>&1)"
   : > /tmp/hudsport-rle.list
-  for d in /opt /usr/lib /net/hu-jacinto/opt /net/hu-omap/opt; do
+  n=0
+  rlewalk() {
+    for f in "$1"/*; do
+      if [ -d "$f" ] && [ ! -L "$f" ]; then
+        rlewalk "$f"
+      elif [ -f "$f" ]; then
+        n=$((n+1))
+        if grep -q RLE16 "$f" 2>/dev/null || grep -q RLE32Compressor "$f" 2>/dev/null; then
+          echo "$f" >> /tmp/hudsport-rle.list; echo "  found: $f"
+        fi
+      fi
+    done
+  }
+  for d in /opt /usr/lib /lib /net/hu-jacinto/opt; do
     [ -d $d ] || continue
-    find $d -type f 2>/dev/null | while read f; do grep -l "RLE16\|RLE32Compressor\|RLE16Compressor" "$f" 2>/dev/null; done >> /tmp/hudsport-rle.list
+    echo "  $d ..."; rlewalk $d
   done
+  echo "$n files read"
   echo "files:"; while read f; do ls -l "$f"; done < /tmp/hudsport-rle.list
   [ -s /tmp/hudsport-rle.list ] || die "no file holds the encoder's name"
   ;;
