@@ -371,9 +371,15 @@ static u8 g_bmp_pay[0xF000];
 static u8 g_bmp_hdr[4] = { 3, 1, 0, 0 }; /* the F80 6WA takes type 03 (01 is refused 06 04) */
 static u32 g_bmp_tx;
 
+/* 0: the picture data right after the 4 header bytes (the Bosch way). Else a TGA file header first (18 bytes), as
+   the Jade RLD flow expects ("the microcontroller decodes the TGA header": bpp, size), with this image descriptor
+   byte (alpha bits | 0x20 for top-left origin), and g_bmp_tgatype as the TGA image type (10 RLE, 2 raw). */
+static int g_bmp_tgahdr = -1, g_bmp_tgatype = 10;
+
 static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
 {
-    int n = bmp_rle32(b, g_bmp_pay + 10, (int)sizeof g_bmp_pay - 10), i;
+    int off = g_bmp_tgahdr >= 0 ? 28 : 10;
+    int n = bmp_rle32(b, g_bmp_pay + off, (int)sizeof g_bmp_pay - off), i;
     u32 t;
     struct recent *r;
     if (n < 0)
@@ -384,6 +390,20 @@ static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
         g_bmp_pay[i] = 0;
     for (i = 0; i < 4; i++)
         g_bmp_pay[6 + i] = g_bmp_hdr[i];
+    if (g_bmp_tgahdr >= 0) {
+        u8 *t = g_bmp_pay + 10;
+        int f = g_bmp_fmt;
+        for (i = 0; i < 18; i++)
+            t[i] = 0;
+        t[2] = (u8)g_bmp_tgatype;
+        t[12] = (u8)b->w;
+        t[13] = (u8)(b->w >> 8);
+        t[14] = (u8)b->h;
+        t[15] = (u8)(b->h >> 8);
+        t[16] = f == BMPF_BGR24 ? 24 : (f >= BMPF_ARGB4444 && f <= BMPF_ARGB1555_LE) ? 16 : 32;
+        t[17] = (u8)g_bmp_tgahdr;
+        n += 18;
+    }
     n += 10;
     if (bytes)
         *bytes = (u32)n;
@@ -2645,10 +2665,13 @@ static int run_sport(void)
            RLD unit reads 1NNNNNNN / 0NNNNNNN packets of N+1 pixels; with those counts the stacked replay of the
            car photos fits ARGB1555 LE (TGA's own 16-bit form) best: 0 ARGB1555 LE, 1 ARGB1555 BE, 2 RGB565 LE,
            3 RGB565 BE, 4 24-bit B G R, 5 32-bit B G R A, 6 32-bit A B G R. */
-        static const u8 fm[7] = { BMPF_ARGB1555_LE, BMPF_ARGB1555, BMPF_RGB565_LE, BMPF_RGB565, BMPF_BGR24, BMPF_BGRA32,
-                                  BMPF_ABGR32 };
-        static const char *nm[7] = { "TGA-RLE ARGB1555 LE", "TGA-RLE ARGB1555 BE", "TGA-RLE RGB565 LE", "TGA-RLE RGB565 BE",
-                                     "TGA-RLE 24-bit B G R", "TGA-RLE 32-bit B G R A", "TGA-RLE 32-bit A B G R" };
+        /* 2026-12-02: the N+1 counts alone gave streaks on all seven forms too; now whole TGA files. */
+        static const u8 fm[6] = { BMPF_BGRA32, BMPF_ARGB1555_LE, BMPF_BGR24, BMPF_BGRA32, BMPF_ARGB1555_LE, BMPF_ARGB1555_LE };
+        static const short desc[6] = { 0x28, 0x21, 0x20, 0x08, 0x01, 0x21 };
+        static const u8 ttype[6] = { 10, 10, 10, 10, 10, 2 };
+        static const char *nm[6] = { "TGA RLE 32-bit top-left", "TGA RLE 16-bit top-left", "TGA RLE 24-bit top-left",
+                                     "TGA RLE 32-bit bottom-left", "TGA RLE 16-bit bottom-left",
+                                     "TGA raw 16-bit top-left" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2666,14 +2689,14 @@ static int run_sport(void)
         }
         OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
              ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
-        for (k = 0; k < 7 && !g_stop; k++) {
+        for (k = 0; k < 6 && !g_stop; k++) {
             int f = (int)k;
             if (vs && *vs) { /* a list of digits 0..3 */
                 const char *q = vs;
                 u32 i = 0;
                 f = -1;
                 for (; *q; q++)
-                    if (*q >= '0' && *q <= '6' && i++ == k)
+                    if (*q >= '0' && *q <= '5' && i++ == k)
                         f = *q - '0';
                 if (f < 0)
                     break;
@@ -2695,8 +2718,10 @@ static int run_sport(void)
             hud_vis(&c[0], h, 1);
             hud_send(&c[0], 1000, 0, 0);
             g_bmp_fmt = fm[f];
-            g_bmp_raw = 0;
-            g_bmp_tga = (int)env_num("SP_TGA", 1, 0, 1);
+            g_bmp_tga = 1;
+            g_bmp_tgahdr = desc[f];
+            g_bmp_tgatype = ttype[f];
+            g_bmp_raw = ttype[f] == 2;
             bmp_init(&g_bmp, (int)w, (int)ht, 0);
             for (b = 0; b < 4; b++) {
                 int y0 = (int)sl_udiv(b * ht, 4), y1 = (int)sl_udiv((b + 1) * ht, 4);
@@ -2723,6 +2748,8 @@ static int run_sport(void)
             hud_remove_all(&c[0], other);
             hud_send(&c[0], 1000, 0, 0);
         }
+        g_bmp_tgahdr = -1;
+        g_bmp_raw = 0;
         out("CLEAN: photo each picture; a clean one is four bands, each split left|right in two colours\n");
         clear_hud();
         dsi_stop();
