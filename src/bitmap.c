@@ -130,6 +130,14 @@ static int put(u8 *out, int cap, int at, u32 argb)
         }
         return at + 2;
     }
+    if (f == BMPF_FJ555) { /* Fujitsu GDC (Jasmine/Jade) 16 bpp: R[15:11] G[10:6] B[4:0], bit 5 unused, big-endian */
+        if (at + 2 > cap)
+            return -1;
+        v = a ? ((r >> 3) << 11 | (g >> 3) << 6 | bl >> 3) : 0;
+        out[at] = (u8)(v >> 8);
+        out[at + 1] = (u8)v;
+        return at + 2;
+    }
     if (f == BMPF_RGB555) { /* the F80 6WA (Jade, rle_2): 0RRRRRGG GGGBBBBB big-endian, bit 15 not alpha (2026-12-02) */
         if (at + 2 > cap)
             return -1;

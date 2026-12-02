@@ -2698,8 +2698,9 @@ static int run_sport(void)
            3 RGB565 BE, 4 24-bit B G R, 5 32-bit B G R A, 6 32-bit A B G R. */
         /* 2026-12-02: the four quadrant pictures all came out mostly white with some green, never as quadrants.
            Now plain pictures that are easy to describe: full red, green, blue, white, then red top half only,
-           then red left half only (the rest black). RGB555 big-endian, N+1 counts. */
-        static const u8 fm[6] = { BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555 };
+           then red left half only (the rest black). Fujitsu GDC 16 bpp (R[15:11] G[10:6] B[4:0], Jasmine manual table 3-13),
+           big-endian, N+1 counts (TGA run length, as PutCP). */
+        static const u8 fm[6] = { BMPF_FJ555, BMPF_FJ555, BMPF_FJ555, BMPF_FJ555, BMPF_FJ555, BMPF_FJ555 };
         static const short desc[6] = { -1, -1, -1, -1, -1, -1 };
         static const u8 ttype[6] = { 10, 10, 10, 10, 10, 10 };
         static const u8 geo[6] = { 0, 0, 0, 0, 0, 0 };
