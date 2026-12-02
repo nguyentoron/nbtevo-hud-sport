@@ -130,6 +130,12 @@ static int put(u8 *out, int cap, int at, u32 argb)
         }
         return at + 2;
     }
+    if (f == BMPF_BGR24) { /* TGA 24-bit: B G R */
+        if (at + 3 > cap)
+            return -1;
+        out[at] = (u8)bl; out[at + 1] = (u8)g; out[at + 2] = (u8)r;
+        return at + 3;
+    }
     if (at + 4 > cap)
         return -1;
     if (f == BMPF_ARGB32) {
@@ -144,6 +150,7 @@ static int put(u8 *out, int cap, int at, u32 argb)
     return at + 4;
 }
 
+int g_bmp_tga;
 int g_bmp_raw; /* 1: no packets, the pixels one after another (type 03 = uncompressed? 250 x 116 x 2 = 58000 fits
                   the 60000-byte stream the NBT declares for C05) */
 
@@ -157,26 +164,26 @@ int bmp_rle32(const struct bmp *b, u8 *out, int cap)
         return at;
     }
     while (i < total) {
-        int run = 1;
-        while (i + run < total && run < 127 && b->px[i + run] == b->px[i])
+        int run = 1, mx = g_bmp_tga ? 128 : 127;
+        while (i + run < total && run < mx && b->px[i + run] == b->px[i])
             run++;
         if (run >= 2) {
             if (at + 1 > cap)
                 return -1;
-            out[at++] = (u8)(0x80 | run);
+            out[at++] = (u8)(0x80 | (run - g_bmp_tga));
             if ((at = put(out, cap, at, b->px[i])) < 0)
                 return -1;
             i += run;
         } else { /* literals up to the next run of 2 */
             int lit = 0, j;
-            while (i + lit < total && lit < 127 &&
+            while (i + lit < total && lit < mx &&
                    !(i + lit + 1 < total && b->px[i + lit + 1] == b->px[i + lit]))
                 lit++;
             if (!lit)
                 lit = 1;
             if (at + 1 > cap)
                 return -1;
-            out[at++] = (u8)lit;
+            out[at++] = (u8)(lit - g_bmp_tga);
             for (j = 0; j < lit; j++)
                 if ((at = put(out, cap, at, b->px[i + j])) < 0)
                     return -1;

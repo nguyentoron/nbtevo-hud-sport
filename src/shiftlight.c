@@ -2641,12 +2641,14 @@ static int run_sport(void)
            white|red), held SP_EACH s, then emptied again and SP_GAP s blank. Forms (SP_VARS digits, default all),
            most likely first by the stacked-replay simulation (sim/decoders.py: the mid-run photo of the rev screen
            fits 16-bit pixels, RGB565 little-endian best; 4-byte pixels would have shown a clean rev screen):
-           0 RLE16 RGB565 LE, 1 RGB565 BE, 2 ARGB1555 BE, 3 ARGB4444 BE, 4 ARGB1555 LE, 5 RLE32 A B G R
-           (sim/search: 16-bit fits the photos better than 32- or 24-bit; 1555 BE, 565 BE, 565 LE nearly tied). */
-        static const u8 fm[6] = { BMPF_RGB565_LE, BMPF_RGB565, BMPF_ARGB1555, BMPF_ARGB4444, BMPF_ARGB1555_LE,
+           all with TGA-style counts (N+1): BimmerCode names rle_2 (this car) "Jade", the Fujitsu MB86R0x whose
+           RLD unit reads 1NNNNNNN / 0NNNNNNN packets of N+1 pixels; with those counts the stacked replay of the
+           car photos fits ARGB1555 LE (TGA's own 16-bit form) best: 0 ARGB1555 LE, 1 ARGB1555 BE, 2 RGB565 LE,
+           3 RGB565 BE, 4 24-bit B G R, 5 32-bit B G R A, 6 32-bit A B G R. */
+        static const u8 fm[7] = { BMPF_ARGB1555_LE, BMPF_ARGB1555, BMPF_RGB565_LE, BMPF_RGB565, BMPF_BGR24, BMPF_BGRA32,
                                   BMPF_ABGR32 };
-        static const char *nm[6] = { "RLE16 RGB565 LE", "RLE16 RGB565 BE", "RLE16 ARGB1555 BE", "RLE16 ARGB4444 BE",
-                                     "RLE16 ARGB1555 LE", "RLE32 A B G R" };
+        static const char *nm[7] = { "TGA-RLE ARGB1555 LE", "TGA-RLE ARGB1555 BE", "TGA-RLE RGB565 LE", "TGA-RLE RGB565 BE",
+                                     "TGA-RLE 24-bit B G R", "TGA-RLE 32-bit B G R A", "TGA-RLE 32-bit A B G R" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2664,14 +2666,14 @@ static int run_sport(void)
         }
         OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
              ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
-        for (k = 0; k < 6 && !g_stop; k++) {
+        for (k = 0; k < 7 && !g_stop; k++) {
             int f = (int)k;
             if (vs && *vs) { /* a list of digits 0..3 */
                 const char *q = vs;
                 u32 i = 0;
                 f = -1;
                 for (; *q; q++)
-                    if (*q >= '0' && *q <= '5' && i++ == k)
+                    if (*q >= '0' && *q <= '6' && i++ == k)
                         f = *q - '0';
                 if (f < 0)
                     break;
@@ -2694,6 +2696,7 @@ static int run_sport(void)
             hud_send(&c[0], 1000, 0, 0);
             g_bmp_fmt = fm[f];
             g_bmp_raw = 0;
+            g_bmp_tga = (int)env_num("SP_TGA", 1, 0, 1);
             bmp_init(&g_bmp, (int)w, (int)ht, 0);
             for (b = 0; b < 4; b++) {
                 int y0 = (int)sl_udiv(b * ht, 4), y1 = (int)sl_udiv((b + 1) * ht, 4);
