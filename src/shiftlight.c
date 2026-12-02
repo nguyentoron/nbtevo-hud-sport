@@ -376,9 +376,40 @@ static u32 g_bmp_tx;
    byte (alpha bits | 0x20 for top-left origin), and g_bmp_tgatype as the TGA image type (10 RLE, 2 raw). */
 static int g_bmp_tgahdr = -1, g_bmp_tgatype = 10;
 
+/* the 6WA showed picture 1 of the RGB555 test (2026-12-02) upside down and only its left half, stretched:
+   as if it took the data as 125 x 232, bottom row first, and scaled it to 250 x 116. g_bmp_geo pre-turns the
+   picture: 0 as it is, 1 flipped, 2 = 125 x 232 bottom row first, 3 = 125 x 232 top row first. */
+static int g_bmp_geo;
+static struct bmp g_bmp_t;
+
+static const struct bmp *bmp_geo(const struct bmp *b)
+{
+    int x, y, w2 = b->w >> 1, h2 = b->h << 1;
+    struct bmp *t = &g_bmp_t;
+    if (!g_bmp_geo)
+        return b;
+    if (g_bmp_geo == 1) {
+        t->w = b->w;
+        t->h = b->h;
+        for (y = 0; y < b->h; y++)
+            for (x = 0; x < b->w; x++)
+                t->px[y * b->w + x] = b->px[(b->h - 1 - y) * b->w + x];
+        return t;
+    }
+    t->w = w2;
+    t->h = h2;
+    for (y = 0; y < h2; y++) {
+        int sy = g_bmp_geo == 2 ? b->h - 1 - (y >> 1) : y >> 1;
+        for (x = 0; x < w2; x++)
+            t->px[y * w2 + x] = b->px[sy * b->w + (x << 1)];
+    }
+    return t;
+}
+
 static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
 {
     int off = g_bmp_tgahdr >= 0 ? 28 : 10;
+    b = bmp_geo(b);
     int n = bmp_rle32(b, g_bmp_pay + off, (int)sizeof g_bmp_pay - off), i;
     u32 t;
     struct recent *r;
@@ -2665,13 +2696,15 @@ static int run_sport(void)
            RLD unit reads 1NNNNNNN / 0NNNNNNN packets of N+1 pixels; with those counts the stacked replay of the
            car photos fits ARGB1555 LE (TGA's own 16-bit form) best: 0 ARGB1555 LE, 1 ARGB1555 BE, 2 RGB565 LE,
            3 RGB565 BE, 4 24-bit B G R, 5 32-bit B G R A, 6 32-bit A B G R. */
-        /* 2026-12-02: photos of the raw pictures fit the cluster reading them AS RLE with N+1 counts and 16-bit
-           big-endian x555 pixels (sim/rawsim: row profile 0.95-0.98, colours too). So: */
-        static const u8 fm[3] = { BMPF_RGB555, BMPF_ARGB1555, BMPF_RGB565 };
-        static const short desc[3] = { -1, -1, -1 };
-        static const u8 ttype[3] = { 10, 10, 10 };
-        static const char *nm[3] = { "RLE(N+1) RGB555 big-endian", "RLE(N+1) ARGB1555 big-endian",
-                                     "RLE(N+1) RGB565 big-endian" };
+        /* 2026-12-02: RGB555 big-endian with N+1 counts came out clean but upside down and only the left half
+           (stretched); ARGB1555 (bit 15 set) and RGB565 did not show (bit 15 = transparent?). Now the geometry:
+           four quadrants, top-left red, top-right green, bottom-left blue, bottom-right white, sent 4 ways. */
+        static const u8 fm[4] = { BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555 };
+        static const short desc[4] = { -1, -1, -1, -1 };
+        static const u8 ttype[4] = { 10, 10, 10, 10 };
+        static const u8 geo[4] = { 0, 1, 2, 3 };
+        static const char *nm[4] = { "RGB555 BE as it is", "RGB555 BE flipped", "RGB555 BE 125x232 bottom row first",
+                                     "RGB555 BE 125x232 top row first" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2689,14 +2722,14 @@ static int run_sport(void)
         }
         OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
              ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
-        for (k = 0; k < 3 && !g_stop; k++) {
+        for (k = 0; k < 4 && !g_stop; k++) {
             int f = (int)k;
             if (vs && *vs) { /* a list of digits 0..3 */
                 const char *q = vs;
                 u32 i = 0;
                 f = -1;
                 for (; *q; q++)
-                    if (*q >= '0' && *q <= '2' && i++ == k)
+                    if (*q >= '0' && *q <= '3' && i++ == k)
                         f = *q - '0';
                 if (f < 0)
                     break;
@@ -2722,12 +2755,13 @@ static int run_sport(void)
             g_bmp_tgahdr = desc[f];
             g_bmp_tgatype = ttype[f];
             g_bmp_raw = ttype[f] == 2;
+            g_bmp_geo = geo[f];
             bmp_init(&g_bmp, (int)w, (int)ht, 0);
-            for (b = 0; b < 4; b++) {
-                int y0 = (int)sl_udiv(b * ht, 4), y1 = (int)sl_udiv((b + 1) * ht, 4);
-                bmp_rect(&g_bmp, 0, y0, (int)(w >> 1), y1, L[b]);
-                bmp_rect(&g_bmp, (int)(w >> 1), y0, (int)w, y1, R[b]);
-            }
+            bmp_rect(&g_bmp, 0, 0, (int)(w >> 1), (int)(ht >> 1), 0xFFFF0000u);
+            bmp_rect(&g_bmp, (int)(w >> 1), 0, (int)w, (int)(ht >> 1), 0xFF00FF00u);
+            bmp_rect(&g_bmp, 0, (int)(ht >> 1), (int)(w >> 1), (int)ht, 0xFF0000FFu);
+            bmp_rect(&g_bmp, (int)(w >> 1), (int)(ht >> 1), (int)w, (int)ht, 0xFFFFFFFFu);
+            (void)L; (void)R; (void)b;
             op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
             OUTF("CLEAN picture %u (%s): %u bytes, %s %04x\n", k + 1, nm[f], bytes,
                  op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused", op == HUD_OP_RESULTACK ? 0 : bmp_err());
@@ -2750,6 +2784,7 @@ static int run_sport(void)
         }
         g_bmp_tgahdr = -1;
         g_bmp_raw = 0;
+        g_bmp_geo = 0;
         out("CLEAN: photo each picture; a clean one is four bands, each split left|right in two colours\n");
         clear_hud();
         dsi_stop();
