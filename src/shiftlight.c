@@ -2665,15 +2665,13 @@ static int run_sport(void)
            RLD unit reads 1NNNNNNN / 0NNNNNNN packets of N+1 pixels; with those counts the stacked replay of the
            car photos fits ARGB1555 LE (TGA's own 16-bit form) best: 0 ARGB1555 LE, 1 ARGB1555 BE, 2 RGB565 LE,
            3 RGB565 BE, 4 24-bit B G R, 5 32-bit B G R A, 6 32-bit A B G R. */
-        /* 2026-12-02: the N+1 counts alone gave streaks; of whole TGA files only the raw 16-bit one (58 KB) came
-           out nearly clean. Now raw 16-bit forms, with and without the TGA header (-1 = none). */
-        static const u8 fm[7] = { BMPF_ARGB1555_LE, BMPF_ARGB1555_LE, BMPF_RGB565_LE, BMPF_RGB565_LE, BMPF_ARGB1555,
-                                  BMPF_RGB565, BMPF_ARGB4444_LE };
-        static const short desc[7] = { 0x21, -1, 0x20, -1, -1, -1, -1 };
-        static const u8 ttype[7] = { 2, 2, 2, 2, 2, 2, 2 };
-        static const char *nm[7] = { "raw ARGB1555 LE + TGA header", "raw ARGB1555 LE, no header",
-                                     "raw RGB565 LE + TGA header", "raw RGB565 LE, no header", "raw ARGB1555 BE, no header",
-                                     "raw RGB565 BE, no header", "raw ARGB4444 LE, no header" };
+        /* 2026-12-02: photos of the raw pictures fit the cluster reading them AS RLE with N+1 counts and 16-bit
+           big-endian x555 pixels (sim/rawsim: row profile 0.95-0.98, colours too). So: */
+        static const u8 fm[3] = { BMPF_RGB555, BMPF_ARGB1555, BMPF_RGB565 };
+        static const short desc[3] = { -1, -1, -1 };
+        static const u8 ttype[3] = { 10, 10, 10 };
+        static const char *nm[3] = { "RLE(N+1) RGB555 big-endian", "RLE(N+1) ARGB1555 big-endian",
+                                     "RLE(N+1) RGB565 big-endian" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2691,14 +2689,14 @@ static int run_sport(void)
         }
         OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
              ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
-        for (k = 0; k < 7 && !g_stop; k++) {
+        for (k = 0; k < 3 && !g_stop; k++) {
             int f = (int)k;
             if (vs && *vs) { /* a list of digits 0..3 */
                 const char *q = vs;
                 u32 i = 0;
                 f = -1;
                 for (; *q; q++)
-                    if (*q >= '0' && *q <= '6' && i++ == k)
+                    if (*q >= '0' && *q <= '2' && i++ == k)
                         f = *q - '0';
                 if (f < 0)
                     break;

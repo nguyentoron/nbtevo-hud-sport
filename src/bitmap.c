@@ -130,6 +130,14 @@ static int put(u8 *out, int cap, int at, u32 argb)
         }
         return at + 2;
     }
+    if (f == BMPF_RGB555) { /* the F80 6WA (Jade, rle_2): 0RRRRRGG GGGBBBBB big-endian, bit 15 not alpha (2026-12-02) */
+        if (at + 2 > cap)
+            return -1;
+        v = a ? ((r >> 3) << 10 | (g >> 3) << 5 | bl >> 3) : 0;
+        out[at] = (u8)(v >> 8);
+        out[at + 1] = (u8)v;
+        return at + 2;
+    }
     if (f == BMPF_BGR24) { /* TGA 24-bit: B G R */
         if (at + 3 > cap)
             return -1;
