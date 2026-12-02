@@ -2696,15 +2696,16 @@ static int run_sport(void)
            RLD unit reads 1NNNNNNN / 0NNNNNNN packets of N+1 pixels; with those counts the stacked replay of the
            car photos fits ARGB1555 LE (TGA's own 16-bit form) best: 0 ARGB1555 LE, 1 ARGB1555 BE, 2 RGB565 LE,
            3 RGB565 BE, 4 24-bit B G R, 5 32-bit B G R A, 6 32-bit A B G R. */
-        /* 2026-12-02: RGB555 big-endian with N+1 counts came out clean but upside down and only the left half
-           (stretched); ARGB1555 (bit 15 set) and RGB565 did not show (bit 15 = transparent?). Now the geometry:
-           four quadrants, top-left red, top-right green, bottom-left blue, bottom-right white, sent 4 ways. */
-        static const u8 fm[4] = { BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555 };
-        static const short desc[4] = { -1, -1, -1, -1 };
-        static const u8 ttype[4] = { 10, 10, 10, 10 };
-        static const u8 geo[4] = { 0, 1, 2, 3 };
-        static const char *nm[4] = { "RGB555 BE as it is", "RGB555 BE flipped", "RGB555 BE 125x232 bottom row first",
-                                     "RGB555 BE 125x232 top row first" };
+        /* 2026-12-02: the four quadrant pictures all came out mostly white with some green, never as quadrants.
+           Now plain pictures that are easy to describe: full red, green, blue, white, then red top half only,
+           then red left half only (the rest black). RGB555 big-endian, N+1 counts. */
+        static const u8 fm[6] = { BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555, BMPF_RGB555 };
+        static const short desc[6] = { -1, -1, -1, -1, -1, -1 };
+        static const u8 ttype[6] = { 10, 10, 10, 10, 10, 10 };
+        static const u8 geo[6] = { 0, 0, 0, 0, 0, 0 };
+        static const u32 fill[6] = { 0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFFFFu, 0xFFFF0000u, 0xFFFF0000u };
+        static const char *nm[6] = { "all RED", "all GREEN", "all BLUE", "all WHITE", "RED top half only",
+                                     "RED left half only" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2722,14 +2723,14 @@ static int run_sport(void)
         }
         OUTF("CLEAN surface %u: %u x %u, header %02x%02x%02x%02x tx %u; the other buffer %u hidden and emptied\n", h, w,
              ht, g_bmp_hdr[0], g_bmp_hdr[1], g_bmp_hdr[2], g_bmp_hdr[3], g_bmp_tx, other);
-        for (k = 0; k < 4 && !g_stop; k++) {
+        for (k = 0; k < 6 && !g_stop; k++) {
             int f = (int)k;
             if (vs && *vs) { /* a list of digits 0..3 */
                 const char *q = vs;
                 u32 i = 0;
                 f = -1;
                 for (; *q; q++)
-                    if (*q >= '0' && *q <= '3' && i++ == k)
+                    if (*q >= '0' && *q <= '5' && i++ == k)
                         f = *q - '0';
                 if (f < 0)
                     break;
@@ -2756,11 +2757,11 @@ static int run_sport(void)
             g_bmp_tgatype = ttype[f];
             g_bmp_raw = ttype[f] == 2;
             g_bmp_geo = geo[f];
-            bmp_init(&g_bmp, (int)w, (int)ht, 0);
-            bmp_rect(&g_bmp, 0, 0, (int)(w >> 1), (int)(ht >> 1), 0xFFFF0000u);
-            bmp_rect(&g_bmp, (int)(w >> 1), 0, (int)w, (int)(ht >> 1), 0xFF00FF00u);
-            bmp_rect(&g_bmp, 0, (int)(ht >> 1), (int)(w >> 1), (int)ht, 0xFF0000FFu);
-            bmp_rect(&g_bmp, (int)(w >> 1), (int)(ht >> 1), (int)w, (int)ht, 0xFFFFFFFFu);
+            bmp_init(&g_bmp, (int)w, (int)ht, f < 4 ? fill[f] : 0);
+            if (f == 4)
+                bmp_rect(&g_bmp, 0, 0, (int)w, (int)(ht >> 1), fill[f]);
+            if (f == 5)
+                bmp_rect(&g_bmp, 0, 0, (int)(w >> 1), (int)ht, fill[f]);
             (void)L; (void)R; (void)b;
             op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
             OUTF("CLEAN picture %u (%s): %u bytes, %s %04x\n", k + 1, nm[f], bytes,
