@@ -50,7 +50,7 @@ struct shape {
     short pts[2 * 16];
 };
 struct surf {
-    int vis, bw, bh;
+    int vis, bw, bh, bx, by; /* bx, by: where the picture sits (C05 X, Y) */
     u32 *bmp; /* the last ImageAddBitmap picture, 0xAARRGGBB */
     u8 fill;
     int n;
@@ -72,6 +72,14 @@ static u32 now_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (u32)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
+
+/* the cluster's drawing queue (the car, 2026-12-04 14:38): a picture is acknowledged at once but drawn later, one
+   after the other, SIM_DRAWMS each (default 0: at once); ImageGetSize answers only when the queue is empty */
+#define DQ 512
+static struct { u32 at; int h, w, ht, x, y; u32 *px; } g_dq[DQ];
+static int g_dq_n;
+static u32 g_draw_busy;
+static void dq_apply(u32 now); /* below */
 
 /* the state at this moment, from SIM_SCRIPT */
 static void cur_state(char *st)
@@ -181,6 +189,106 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
         static const u8 err[4] = { 0x05, 0, 0, 0 };
         g_refused++;
         deliver(fkt, 0xF, err, 4);
+        return;
+    }
+    if (fkt == 0xC05 && !strcmp(bmp_mode(), "f80")) { /* the F80 6WA as its firmware reads it (000025A6 0x42432374):
+        [h][x][y][type][segment][segments][0]; type 0x83 + segment 1: width, height u16 BE first; data appended,
+        decoded (NBT_RLE16, as NavigationFully's CRLE16Compressor makes it) when the last segment is in */
+        static u8 *acc[NH];
+        static int acc_n[NH], acc_w[NH], acc_h[NH];
+        int type = n >= 10 ? p[6] : 0, seg = n >= 10 ? p[7] : 0, tot = n >= 10 ? p[8] : 0, at = 10;
+        if (!getenv("SIM_FAST"))
+            usleep((useconds_t)(getenv("SIM_SEGMS") ? atoi(getenv("SIM_SEGMS")) * 1000 : 8000));
+        if (h != 19 && h != 20) {
+            u8 err[4] = { p[0], p[1], 0x06, 0x01 };
+            g_refused++;
+            deliver(fkt, 0xF, err, 4);
+            return;
+        }
+        if (!acc[h])
+            acc[h] = malloc(0x21174);
+        if (seg <= 1)
+            acc_n[h] = 0;
+        if ((type & 0x80) && seg == 1 && n >= 14) {
+            acc_w[h] = p[10] << 8 | p[11];
+            acc_h[h] = p[12] << 8 | p[13];
+            at = 14;
+        }
+        if (acc_n[h] + (int)n - at <= 0x21174) {
+            memcpy(acc[h] + acc_n[h], p + at, n - at);
+            acc_n[h] += (int)n - at;
+        }
+        if (seg >= tot && acc_w[h] > 0 && acc_h[h] > 0) {
+            int w = acc_w[h], ht = acc_h[h], sw = (w + 3) & ~3, N = sw * ht, i = 0, j, k = 0, m = acc_n[h] & ~3;
+            u8 *t = malloc((size_t)m + 4);
+            u16 *hw = calloc((size_t)N + 4, 2);
+            u32 *px = calloc((size_t)w * ht, 4);
+            for (i = 0; i < m; i += 4) { /* undo the stream's 32-bit swap */
+                t[i] = acc[h][i + 3], t[i + 1] = acc[h][i + 2], t[i + 2] = acc[h][i + 1], t[i + 3] = acc[h][i];
+            }
+            i = 0;
+            while (i < m && k < N) {
+                u8 c = t[i++];
+                int j, cnt = (c & 0x7F) + 1;
+                if (c & 0x80) {
+                    u16 v = (u16)(t[i] | t[i + 1] << 8);
+                    i += 2;
+                    for (j = 0; j < cnt && k < N; j++)
+                        hw[k++] = v;
+                } else
+                    for (j = 0; j < cnt && k < N; j++, i += 2)
+                        hw[k++] = (u16)(t[i] | t[i + 1] << 8);
+            }
+            for (i = 0; i + 1 < N; i += 2) { /* undo the pixels' 32-bit swap: pairs, byte order */
+                u16 a = hw[i], b2 = hw[i + 1];
+                hw[i] = (u16)(b2 >> 8 | b2 << 8);
+                hw[i + 1] = (u16)(a >> 8 | a << 8);
+            }
+            for (i = 0; i < ht; i++)
+                for (j = 0; j < w; j++) {
+                    u16 v = hw[i * sw + j];
+                    px[i * w + j] = v & 0x8000 ? 0xFF000000u | (u32)((v >> 10) & 31) << 19 | (u32)((v >> 5) & 31) << 11 | (u32)(v & 31) << 3 : 0;
+                }
+            free(t);
+            free(hw);
+            if (getenv("SIM_DRAWMS") && atoi(getenv("SIM_DRAWMS")) > 0 && g_dq_n < DQ) {
+                u32 nw = now_ms() - g_t0, d = (u32)atoi(getenv("SIM_DRAWMS"));
+                pthread_mutex_lock(&g_mx);
+                g_draw_busy = (g_draw_busy > nw ? g_draw_busy : nw) + d;
+                g_dq[g_dq_n].at = g_draw_busy;
+                g_dq[g_dq_n].h = h, g_dq[g_dq_n].w = w, g_dq[g_dq_n].ht = ht;
+                g_dq[g_dq_n].x = p[2] << 8 | p[3], g_dq[g_dq_n].y = p[4] << 8 | p[5];
+                g_dq[g_dq_n].px = px;
+                g_dq_n++;
+                pthread_mutex_unlock(&g_mx);
+                px = 0;
+            }
+            if (px) {
+            pthread_mutex_lock(&g_mx);
+            if (g_s[h == 19 ? 20 : 19].bmp && !getenv("SIM_SEPARATE")) {
+                /* the car (2026-12-04 09:29): with pictures on both 19 and 20 the HUD broke up once the revs moved -
+                   modelled as one shared picture store: the other surface's picture is spoilt */
+                struct surf *o = &g_s[h == 19 ? 20 : 19];
+                int q;
+                for (q = 0; q < o->bw * o->bh; q += 7)
+                    o->bmp[q] = q % 3 ? 0 : 0xFFFF00FFu;
+                fprintf(stderr, "sim: pictures on both 19 and 20: the other one spoilt\n");
+            }
+            free(g_s[h].bmp);
+            g_s[h].bmp = px;
+            g_s[h].bw = w;
+            g_s[h].bh = ht;
+            g_s[h].bx = p[2] << 8 | p[3];
+            g_s[h].by = p[4] << 8 | p[5];
+            pthread_mutex_unlock(&g_mx);
+            }
+        }
+        if (seg >= tot && !getenv("SIM_FAST")) /* the car answers a call ~100 ms after it (2026-12-02 14:18: waiting
+                                                    for each of 14 segments took ~1.5 s) */
+            usleep((useconds_t)(getenv("SIM_ANSMS") ? atoi(getenv("SIM_ANSMS")) * 1000 : 100000));
+        ans[0] = p[0];
+        ans[1] = p[1];
+        deliver(fkt, 0xD, ans, 2);
         return;
     }
     if (fkt == 0xC05) { /* ImageAddBitmap: [h][x][y][4 header][NBT_RLE32]; the picture must be the surface's size */
@@ -307,6 +415,10 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
     pthread_mutex_unlock(&g_mx);
     if (fkt == 0xC04) {
         int w, ht;
+        while (g_dq_n) { /* answered when the drawing queue is empty */
+            dq_apply(now_ms() - g_t0);
+            usleep(5000);
+        }
         size_of(st, h, &w, &ht);
         ans[0] = p[0];
         ans[1] = p[1];
@@ -339,6 +451,63 @@ static void *snapper(void *arg)
                 pthread_mutex_unlock(&g_mx);
             }
             strcpy(g_last_state, st);
+        }
+        dq_apply(now_ms() - g_t0);
+        if (getenv("SIM_FRAMES")) { /* the HUD as seen: 19 and 20 (both when visible), the panel's black trapezoid */
+            static FILE *ff;
+            static u32 img[250 * 116];
+            int L, order[2], x, y;
+            int top19 = getenv("SIM_TOP") && atoi(getenv("SIM_TOP")) == 19;
+            order[0] = top19 ? 20 : 19, order[1] = top19 ? 19 : 20;
+            if (!ff)
+                ff = fopen(getenv("SIM_FRAMES"), "wb");
+            memset(img, 0, sizeof img);
+            pthread_mutex_lock(&g_mx);
+            for (L = 0; L < 2; L++) {
+                struct surf *q = &g_s[order[L]];
+                if (q->vis && q->bmp)
+                    for (y = 0; y < q->bh && y + q->by < 116; y++)
+                        for (x = 0; x < q->bw && x + q->bx < 250; x++)
+                            if (q->bmp[y * q->bw + x] >> 24)
+                                img[(y + q->by) * 250 + x + q->bx] = q->bmp[y * q->bw + x];
+            }
+            for (L = 0; L < 2; L++) { /* polygons on 19 / 20 (the polygon band): filled, even-odd, pixel centres */
+                struct surf *q = &g_s[order[L]];
+                int si;
+                for (si = 0; q->vis && si < q->n; si++) {
+                    const struct shape *sh = &q->sh[si];
+                    u32 col = sh->col == 6 ? 0xFFF4F4F4u : sh->col == 8 || sh->col == 4 ? 0xFFF08020u : 0xFF808080u;
+                    for (y = 0; y < 116; y++) {
+                        double xs[32];
+                        int nx = 0, a, k2;
+                        for (a = 0; a < sh->n; a++) {
+                            double x0 = sh->pts[2 * a], y0 = sh->pts[2 * a + 1];
+                            double x1 = sh->pts[2 * ((a + 1) % sh->n)], y1 = sh->pts[2 * ((a + 1) % sh->n) + 1];
+                            double yc = y + 0.5;
+                            if ((y0 <= yc && y1 > yc) || (y1 <= yc && y0 > yc))
+                                xs[nx++] = x0 + (yc - y0) * (x1 - x0) / (y1 - y0);
+                        }
+                        for (a = 0; a < nx; a++)
+                            for (k2 = a + 1; k2 < nx; k2++)
+                                if (xs[k2] < xs[a]) { double t = xs[a]; xs[a] = xs[k2]; xs[k2] = t; }
+                        for (a = 0; a + 1 < nx; a += 2)
+                            for (x = 0; x < 250; x++)
+                                if (x + 0.5 >= xs[a] && x + 0.5 < xs[a + 1])
+                                    img[y * 250 + x] = col;
+                    }
+                }
+            }
+            if (g_s[1].vis) /* the old picture's trapezoid, black over 19 (seen in the car 14:06..14:27) */
+                for (y = 30; y < 110; y++)
+                    for (x = 70 - (y - 30) / 3; x < 170 + (y - 30) / 3; x++)
+                        img[y * 250 + x] = 0xFF101010u;
+            pthread_mutex_unlock(&g_mx);
+            if (ff) {
+                u32 tms = now_ms() - g_t0;
+                fwrite(&tms, 4, 1, ff);
+                fwrite(img, 4, 250 * 116, ff);
+                fflush(ff);
+            }
         }
         pthread_mutex_lock(&g_mx);
         b = g_s[6].vis ? 6 : g_s[5].vis ? 5 : 0;
@@ -380,6 +549,29 @@ static void *snapper(void *arg)
     return 0;
 }
 
+static const int pull_pt[][2] = { { 0, 900 }, { 500, 900 }, { 800, 2200 }, { 2000, 7200 }, { 2150, 4700 }, { 4100, 7200 },
+                                   { 4250, 5000 }, { 7000, 7000 }, { 7200, 6900 }, { 8700, 2500 }, { 10000, 2300 } };
+/* SIM_BLIP: free-rev blips in P as logged in the car (findings: up at ~4,000-5,700 rpm/s, down at ~800-1,000) */
+static const int blip_pt[][2] = { { 0, 850 }, { 1000, 850 }, { 1700, 4300 }, { 1800, 4400 }, { 5300, 850 }, { 6500, 850 },
+                                  { 7000, 3200 }, { 7100, 3250 }, { 9500, 850 }, { 10000, 850 } };
+int pull_rpm(int t)
+{
+    int i;
+    if (t < 0)
+        t = 0;
+    if (getenv("SIM_BLIP")) {
+        for (i = 0; i + 1 < (int)(sizeof blip_pt / sizeof blip_pt[0]); i++)
+            if (t <= blip_pt[i + 1][0])
+                return blip_pt[i][1] + (blip_pt[i + 1][1] - blip_pt[i][1]) * (t - blip_pt[i][0]) / (blip_pt[i + 1][0] - blip_pt[i][0]);
+        return 850;
+    }
+    for (i = 0; i + 1 < (int)(sizeof pull_pt / sizeof pull_pt[0]); i++)
+        if (t <= pull_pt[i + 1][0])
+            return pull_pt[i][1] + (pull_pt[i + 1][1] - pull_pt[i][1]) * (t - pull_pt[i][0]) / (pull_pt[i + 1][0] - pull_pt[i][0]);
+    return 2300;
+}
+static int pull_gear(int t) { return t < 2100 ? 1 : t < 4200 ? 2 : 3; }
+
 /* the car (SIM_CAR=1): revs, gear, mode, navigation, day/night, as the car and the plugin give them */
 static void *car(void *arg)
 {
@@ -391,9 +583,22 @@ static void *car(void *arg)
         char st[16], path[512], b[160];
         u32 t = now_ms() - g_t0;
         int rpm = 800 + (int)((t / 50) % 120) * 50, gear = 1 + (int)(t / 6000) % 6, nav;
+        cur_state(st);
+        if (getenv("SIM_PULL") && !strcmp(st, "stop"))
+            rpm = 800;
+        else if (getenv("SIM_PULL")) { /* a launch, two shifts, a lift (as sim/speed.py), the reading 30 ms old */
+            int t2 = (int)t - atoi(getenv("SIM_PULL"));
+            rpm = pull_rpm(t2 - 30);
+            gear = pull_gear(t2);
+            if (getenv("SIM_LOOP")) { /* the pull again every SIM_LOOP ms */
+                int L = atoi(getenv("SIM_LOOP"));
+                rpm = pull_rpm((t2 > 0 ? t2 % L : t2) - 30);
+                gear = pull_gear(t2 > 0 ? t2 % L : t2);
+            }
+        }
         u8 p[2];
         FILE *f;
-        usleep(100000);
+        usleep(getenv("SIM_PULL") ? 100000 + (k * 7919 % 21) * 1000 - 10000 : 100000);
         cur_state(st);
         nav = !strcmp(st, "nav");
         p[0] = (u8)((rpm * 4) >> 8);
@@ -413,7 +618,7 @@ static void *car(void *arg)
             f = fopen(path, "w");
             if (f) {
                 snprintf(b, sizeof b, "mode %d\nmode35up -1\ngear %d\nshift 0\nnav %d\npwf 4\nspeed %d\n",
-                         t / 15000 % 2 ? 5 : 4, gear + 4, nav, 20 + gear * 15);
+                         t / 15000 % 2 ? 5 : 4, gear + 4, nav, !strcmp(st, "stop") ? 0 : 20 + gear * 15);
                 fputs(b, f);
                 fclose(f);
             }
@@ -461,6 +666,18 @@ int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n)
     (void)op;
     if (dst == KOMBI && fb == 0x82 && inst == 0)
         cluster_call(fkt, p, n);
+    if (dst == 0x5000 && fb == 0x05 && (fkt == 0xC02 || fkt == 0xC09) && getenv("SIM_TYRES")) {
+        /* the tyres: pressures (C02, bar x 100) / temperatures (C09, C + 40), FL FR RL RR, u16 BE each */
+        static const u16 pr[4] = { 230, 232, 240, 180 }, te[4] = { 68, 69, 71, 75 };
+        u8 a[8];
+        int i;
+        for (i = 0; i < 4; i++) {
+            u16 v = fkt == 0xC02 ? pr[i] : te[i];
+            a[2 * i] = (u8)(v >> 8), a[2 * i + 1] = (u8)v;
+        }
+        deliver_from(0x5000, SELF, 0x05, fkt, 0xC, a, 8);
+    }
+    (void)p, (void)n;
     return 0;
 }
 u16 dsi_self(void) { return SELF; }
@@ -480,4 +697,21 @@ void dsi_stop(void)
     if (g_out)
         fprintf(stderr, "sim: %u cluster calls, %u refused\n", g_calls, g_refused);
     g_up = 0;
+}
+
+static void dq_apply(u32 now)
+{
+    int i, k = 0;
+    pthread_mutex_lock(&g_mx);
+    for (i = 0; i < g_dq_n; i++) {
+        if (g_dq[i].at <= now) {
+            int h = g_dq[i].h;
+            free(g_s[h].bmp);
+            g_s[h].bmp = g_dq[i].px;
+            g_s[h].bw = g_dq[i].w, g_s[h].bh = g_dq[i].ht, g_s[h].bx = g_dq[i].x, g_s[h].by = g_dq[i].y;
+        } else
+            g_dq[k++] = g_dq[i];
+    }
+    g_dq_n = k;
+    pthread_mutex_unlock(&g_mx);
 }

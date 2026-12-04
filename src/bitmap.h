@@ -34,8 +34,16 @@ extern int g_bmp_raw;
 /* 1: TGA-style counts as the Fujitsu Jade RLD unit reads them ("Jade" = rle_2, the F80 6WA): a packet byte
    1NNNNNNN = (N+1) copies of one pixel, 0NNNNNNN = (N+1) pixels follow; runs of up to 128 */
 extern int g_bmp_tga;
+extern int g_bmp_rowsplit;
+extern int g_bmp_flaginv;
+extern int g_bmp_litonly;
+extern int g_bmp_rowpad; /* 1: run-length packets end at each row end */
 /* NBT_RLE32 (or the g_bmp_fmt form) into out (cap bytes); the length, or -1 when it does not fit */
 int bmp_rle32(const struct bmp *b, u8 *out, int cap);
+/* NBT_RLE16 (Conti / Jade, the F80 6WA) byte for byte as the NBT's own navigation makes it; length or -1 */
+int bmp_rle16nbt(const struct bmp *b, u8 *out, int cap);
+/* the smallest box around the visible pixels (x a multiple of 4) into dst, its place in bx, by; 0: nothing */
+int bmp_crop(const struct bmp *src, struct bmp *dst, int *bx, int *by);
 /* a test card for a surface: outline, six colour bars, the handle's number big */
 void bmp_test_card(struct bmp *b, int w, int h, int handle);
 

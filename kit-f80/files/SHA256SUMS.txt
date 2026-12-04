@@ -1,0 +1,2 @@
+9d4d5dfbfd4ddd06d0da7d36cacd3126de68b8e19d944a06dd5622594505d5a1  bmptest.so
+9d4d5dfbfd4ddd06d0da7d36cacd3126de68b8e19d944a06dd5622594505d5a1  hudsport-worker-bitmap.so

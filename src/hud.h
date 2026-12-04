@@ -40,6 +40,8 @@ void hud_fill(struct hud_call *c, u16 h, u8 colour);
 void hud_line_width(struct hud_call *c, u16 h, u8 w);
 /* a filled rectangle as a 4-point polygon; coordinates are s16 */
 void hud_rect(struct hud_call *c, u16 h, u16 item, int x0, int y0, int x1, int y1);
+/* a filled polygon of n points (at most 22: the call's payload), xy = x0 y0 x1 y1 ... */
+void hud_poly(struct hud_call *c, u16 h, u16 item, const int *xy, int n);
 void hud_text_empty(struct hud_call *c, u16 h);
 /* Two bars, x0..lx1 and rx0..x1 (rows y0..y1), as ONE filled 8-point shape joined by a zero-width slit along the top edge:
    (x0,y0) (x1,y0) (x1,y1) (rx0,y1) (rx0,y0) (lx1,y0) (lx1,y1) (x0,y1). The HUD fills it as two bars in one call, with a

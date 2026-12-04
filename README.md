@@ -1,4 +1,68 @@
-# Sport HUD + tyre pressures for the BMW F30 (NBT Evo ID6, factory HUD)
+# Sport HUD cho BMW F80 M3 (NBT Evo ID6, cụm đồng hồ 6WA, HUD gốc)
+
+Ứng dụng chạy trên đầu NBT Evo (QNX). Nó vẽ HUD kiểu BMW M (dải vòng tua, số đang chạy cạnh km/h, chế độ lái, màn áp
+suất lốp) lên HUD gốc bằng lệnh HUDTerminal của cụm đồng hồ (FBlock 0x82). Xe thử: F80 M3 2015, cụm đồng hồ 6WA
+(Continental/Jade), đầu NBT EVO N18092I.
+
+![Mẫu HUD kiểu M (ảnh mô phỏng)](docs/images/hud-m-mau.png)
+
+## Trạng thái (04/12/2026)
+
+### Đã làm được (đã thấy trên xe)
+
+- **Giải được định dạng ảnh của cụm 6WA**: kiểu ảnh 0x83 là NBT_RLE16, đã port đúng từ firmware NBT
+  (`src/bitmap.c`, `bmp_rle16nbt`). Ảnh lên HUD rõ nét, hết sọc. Cắt ảnh nhỏ và đặt đúng chỗ (X,Y trong header) cũng
+  chạy.
+- **HUD sạch, không còn mảng đen**: mảng đen là hình thang của tấm khung (panel 1) vẽ đè lên lớp 19. Đã tắt tấm này.
+- **Giao diện kiểu M bằng bitmap** (`src/mhud.c`): dải vòng tua, vạch 2/4/6/8, vạch vàng/đỏ, số to cạnh km/h, chế độ
+  lái (COMFORT/SPORT/SPORT+...).
+- **Số và chế độ lái đổi theo xe**. Lỗi "lên số 6 mà HUD vẫn số 2" đã hết: trước đây ảnh bị dồn hàng trong cụm đồng
+  hồ, nay mỗi ảnh đợi cụm vẽ xong mới gửi ảnh sau (lệnh ImageGetSize C04). Log ngày 04/12: không ảnh nào kẹt.
+- **Tự nhường HUD** khi dẫn đường BMW hoặc CarPlay hiện mũi tên, xong thì vẽ lại.
+- **Giả lập** (`sim/`): mô phỏng cụm 6WA gồm giải mã ảnh, hàng đợi vẽ (~720 ms/ảnh), lỗi 2 lớp ảnh khi nổ máy, tua
+  máy khi đạp ga và màn áp suất lốp. Ảnh trên xe khớp với giả lập.
+- **Đọc được ảnh icon trong firmware cụm đồng hồ** (395–470 icon giải mã bằng NBT_RLE16).
+
+### Chưa làm được
+
+- **Dải vòng tua chưa mượt.** Đo trên xe: cụm 6WA cần **715–750 ms để vẽ một ảnh bitmap**, cắt nhỏ hay để nguyên
+  đều vậy. Dải vòng tua bằng bitmap chỉ cập nhật được ~1,3 lần/giây nên chậm hơn kim đồng hồ. Đây là giới hạn của cụm
+  đồng hồ, tối ưu code không vượt được.
+- **Dải vòng tua bằng đa giác (lớp 20) không hiện.** Code đã xong (`mh_band_poly`, `sport-band` = `p`). Lần thử
+  04/12 14:56: cụm nhận hết lệnh (~250 ms/lệnh) nhưng HUD không hiện gì. Đang chờ kết quả `kit-f80/thu-da-giac.bat`
+  để biết đa giác hiện ở lớp nào (20, 19, 5/6, có hay không bật tấm khung).
+- **Thanh có sẵn của cụm (lệnh 0x227/0x229 trên lớp 21/22)**: chưa có kết quả, lần thử bị dừng giữa chừng.
+- **Hai ảnh bitmap cùng lúc (19 + 20) bị vỡ khi nổ máy**, nên hiện chỉ dùng một ảnh trên lớp 19.
+- **Màu đỏ cho đa giác**: chưa biết số màu đỏ trong bảng màu HUD, tạm dùng cam (8 ban ngày, 4 ban đêm).
+- **Màn áp suất lốp (bitmap)**: đã làm và chạy trên giả lập. Giao diện mới nhất chưa được xác nhận lại trên xe.
+- **Biển báo từ CarPlay/VietMap lên HUD**: chưa làm, mới bàn khả năng (cần ghi log route guidance qua iAP2).
+
+## Cài đặt và thử (Windows, thư mục `kit-f80/`)
+
+Cần cáp ENET, SSH vào đầu NBT, Windows có `ssh`. Mỗi file .bat hỏi **mật khẩu root**, bạn tự gõ (không lưu trong
+repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên dưới.
+
+| File | Việc |
+|---|---|
+| `cai-hud-bitmap.bat` | Cài HUD bitmap làm mặc định (bản đang dùng tốt nhất) |
+| `bo-hud-bitmap.bat` | Gỡ, trả lại bản cũ |
+| `thu-hud-bitmap.bat` | Chạy thử bitmap một lần, không cài |
+| `thu-toc-do.bat` | Đo thời gian cụm vẽ ảnh (log `drawn X ms`) |
+| `thu-da-giac.bat` | 5 phần, 1–5 vạch trắng: xem đa giác hiện ở lớp nào |
+| `thu-vong-tua-nhanh.bat` | Thử dải vòng tua đa giác (A) và thanh 0x227 (B) |
+| `cai-hud-nhanh.bat` | Cài bitmap + dải đa giác. **Chưa dùng được**: đa giác chưa hiện |
+| `status.bat` | Xem trạng thái |
+
+`files/hudsport-worker-bitmap.so` và `files/bmptest.so` là cùng một bản build (mã băm trong `files/SHA256SUMS.txt`).
+Kết quả ghi vào `hud-tool-result.txt`.
+
+Build: `./build.sh` (clang cho QNX ARM), giả lập: `sim/build.sh` rồi `out/hudsim` (biến `SIM_*`, xem `sim/sim_dsi.c`).
+Mọi kết quả đo trên xe nằm trong [`docs/findings.md`](docs/findings.md).
+
+---
+
+## Bản cũ (vẽ bằng lệnh vector, F30)
+
 
 Draws on the **factory head-up display** of a BMW F30 with an NBT Evo head unit (iDrive 6):
 
@@ -27,7 +91,7 @@ fill colour (0x21B), polygons (0x21D), text (0x210), clear (0x220), visibility (
 
 ## Install (Windows)
 
-You need: an ENET cable, SSH enabled on the head unit (root password `ts&SK412`), and Windows with `ssh`.
+You need: an ENET cable, SSH enabled on the head unit, and Windows with `ssh`.
 
 1. Download the repository and open the **`kit/`** folder (the built files are already in `kit/files/`).
 2. Run **`install.bat`**: copies the files to the car (`/var/opt/hudsport`).

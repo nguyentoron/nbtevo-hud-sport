@@ -47,6 +47,8 @@
 #include "slplugin_ids.h"
 #include "sporthud.h"
 #include "bitmap.h"
+#include "tvhud.h"
+#include "mhud.h"
 
 #define ROUTE_FILE "/var/iap/pps/routeguidance"
 #define HUD_KEY 0x8200
@@ -155,10 +157,34 @@ static struct tr_rec g_tr[TR_N];
 static volatile u32 g_tr_w, g_tr_r, g_tr_lost;
 static volatile int g_trace_on, g_trace_tunnel;
 
+/* SL_DUMP=<dir>: every HUDTerminal picture call (82 Cxx) seen in the trace kept whole as <dir>/c<fkt>-<n>.bin, e.g. the
+   BMW navigation's own arrow pictures (2026-12-02: they show on the HUD, so their bytes are the format the 6WA wants) */
+static void trace_dump(const struct dsi_msg *m)
+{
+    static const char *dir;
+    static int checked;
+    static u32 n;
+    char path[200];
+    int fd;
+    if (!checked) {
+        checked = 1;
+        dir = getenv("SL_DUMP");
+    }
+    if (!dir || !*dir || m->fb != 0x82 || (m->fkt & 0xF00) != 0xC00 || !m->len || n >= 400)
+        return;
+    snprintf(path, sizeof path, "%s/c%03x-%03u-op%x-%04x.bin", dir, m->fkt, n++, m->op, m->src);
+    fd = open(path, QNX_O_WRONLY | QNX_O_CREAT | QNX_O_TRUNC, 0644);
+    if (fd < 0)
+        return;
+    (void)write(fd, m->p, m->len);
+    close(fd);
+}
+
 static void trace_push(const struct dsi_msg *m)
 {
     struct tr_rec *r;
     u32 i, k;
+    trace_dump(m);
     if (!g_trace_tunnel && m->fb == 0x06 && m->inst == 0xF0)
         return;
     if (g_tr_w - g_tr_r >= TR_N) {
@@ -204,6 +230,10 @@ static volatile u32 g_kc_w, g_kc_done, g_kc_lost;
 static volatile int g_kc_on;
 static const char *g_dir;
 static u16 g_frame2;     /* SP_BUFS' third number: another layout's frame to show (0: none) */
+static int g_bufs_env;   /* SP_BUFS given by hand: the big-surface choice below is left alone */
+static int g_big_off;    /* 1: surface 19 refused the drawing calls: the sport HUD stays on 5/6 */
+static u32 g_big_t;      /* when it fell back */
+static int g_big_soft;   /* the fall-back came from a refused clear (maybe every surface was gone, not just 19) */
 static u32 g_dev_end_us; /* a hand run's end (run_sport), over set-ups again (SV_RESIZE, SV_FAIL) */
 
 static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now);
@@ -367,7 +397,13 @@ static int is_ours(u16 fkt, const u8 *p, u32 n, u32 now)
    is ErrorAck 06 04; the picture must be the surface's size). Waits for the answer (wait_ms) and returns its op, -1 none,
    -3 not sent, -4 too big. *bytes: the payload's size. */
 static struct bmp g_bmp;
+static struct bmp g_bmp2; /* a cropped copy (SP_BMPREV width-240 variants) */
+static int g_bmp_x, g_bmp_y; /* picture x, y on the surface (C05 header bytes 2..5) */
 static u8 g_bmp_pay[0xF000];
+static int g_bmp_rle16; /* SP_RLE16=1: NBT_RLE16 as the NBT's navigation codes it (Conti / the F80 6WA) */
+static int g_bmp_nowait; /* 1: no wait for each segment's answer (only the last one's) */
+static u32 g_bmp_gap = 20; /* ms after each segment */
+static int g_bmp_seg; /* SP_SEG: data bytes per C05 call (0: one call) */
 static u8 g_bmp_hdr[4] = { 3, 1, 0, 0 }; /* the F80 6WA takes type 03 (01 is refused 06 04) */
 static u32 g_bmp_tx;
 
@@ -406,11 +442,18 @@ static const struct bmp *bmp_geo(const struct bmp *b)
     return t;
 }
 
+static int hud_bitmap_segments(int n, u32 wait_ms, u32 *bytes);
 static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
 {
-    int off = g_bmp_tgahdr >= 0 ? 28 : 10;
+    /* Type with bit 7 set (0x83): the 6WA's own ImageAddBitmap code (KOMBI SWFL 000025A6 002.117.055, the handler at
+       0x42432374, read 2026-12-02) takes the picture's width and height from the first 4 data bytes (u16 big-endian
+       each) and stores them in the picture; without bit 7 it keeps the size it had. Header: handle, x, y (u16 BE),
+       type, this segment (1..), segments in all, and one byte it does not read. Only handles 0x13/0x14 (19/20) take
+       pictures there. */
+    int wh = (g_bmp_hdr[0] & 0x80) != 0, off = (g_bmp_tgahdr >= 0 ? 28 : 10) + (wh ? 4 : 0);
     b = bmp_geo(b);
-    int n = bmp_rle32(b, g_bmp_pay + off, (int)sizeof g_bmp_pay - off), i;
+    int n = g_bmp_rle16 ? bmp_rle16nbt(b, g_bmp_pay + off, (int)sizeof g_bmp_pay - off)
+                        : bmp_rle32(b, g_bmp_pay + off, (int)sizeof g_bmp_pay - off), i;
     u32 t;
     struct recent *r;
     if (n < 0)
@@ -419,8 +462,23 @@ static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
     g_bmp_pay[1] = (u8)h;
     for (i = 2; i < 6; i++)
         g_bmp_pay[i] = 0;
+    g_bmp_pay[2] = (u8)(g_bmp_x >> 8);
+    g_bmp_pay[3] = (u8)g_bmp_x;
+    g_bmp_pay[4] = (u8)(g_bmp_y >> 8); /* X and Y: the 6WA places the picture there (0x42432374 -> 0x4242a222 / a26c) */
+    g_bmp_pay[5] = (u8)g_bmp_y;
     for (i = 0; i < 4; i++)
         g_bmp_pay[6 + i] = g_bmp_hdr[i];
+    if (wh) {
+        g_bmp_pay[10] = (u8)(b->w >> 8);
+        g_bmp_pay[11] = (u8)b->w;
+        g_bmp_pay[12] = (u8)(b->h >> 8);
+        g_bmp_pay[13] = (u8)b->h;
+        n += 4;
+        while (!g_bmp_rle16 && (n & 7) && 10 + n < (int)sizeof g_bmp_pay) /* the whole data (size + rows) padded to 8 bytes */
+            g_bmp_pay[10 + n] = 0, n++;
+    }
+    if (wh && g_bmp_seg > 0) /* st1ng's C05 coding (nbtevo-carplay-advanced 2.0, tools/hud_c05.py): segments of <= 438 data bytes */
+        return hud_bitmap_segments(n, wait_ms, bytes);
     if (g_bmp_tgahdr >= 0) {
         u8 *t = g_bmp_pay + 10;
         int f = g_bmp_fmt;
@@ -465,6 +523,56 @@ static int hud_bitmap(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
 }
 
 static u32 bmp_err(void);
+/* g_bmp_pay holds the 10-byte header and n data bytes: send them as segments of g_bmp_seg data bytes, each call with the same
+   header but byte 7 = this segment (1..) and byte 8 = segments in all (the 6WA's handler 0x42432374 appends them and draws when
+   the last has come), waiting for each answer */
+static int hud_bitmap_segments(int n, u32 wait_ms, u32 *bytes)
+{
+    static u8 seg[16 + 448];
+    int per = g_bmp_seg > 438 ? 438 : g_bmp_seg, total = 0, k, i, op = -1, left;
+    for (left = n; left > 0; left -= per) /* no division: the build has no division helper */
+        total++;
+    if (total > 255)
+        return -4;
+    if (bytes)
+        *bytes = (u32)(n + 10 * total);
+    for (k = 0; k < total; k++) {
+        int len = n - k * per < per ? n - k * per : per;
+        u32 t;
+        for (i = 0; i < 10; i++)
+            seg[i] = g_bmp_pay[i];
+        seg[7] = (u8)(k + 1);
+        seg[8] = (u8)total;
+        for (i = 0; i < len; i++)
+            seg[10 + i] = g_bmp_pay[10 + k * per + i];
+        g_call_done = 0;
+        g_call_fkt = 0xC05;
+        SL_BARRIER();
+        g_call_wait = 1;
+        t = now_us();
+        if (dsi_send_tx(g_hud, 0x82, 0x00, 0xC05, HUD_OP_CALL, seg, (u32)(10 + len), g_bmp_tx) != 0) {
+            g_call_wait = 0;
+            return -3;
+        }
+        g_last_call_us = now_us();
+        g_alive_us = g_last_call_us;
+        if (g_bmp_nowait && k + 1 < total) {
+            g_call_wait = 0;
+            op = 0;
+        } else {
+            while (!g_call_done && now_us() - t < (wait_ms ? wait_ms : 300) * 1000u)
+                usleep(2000);
+            g_call_wait = 0;
+            op = g_call_done ? g_call_op : -1;
+            if (op == HUD_OP_ERRORACK || op == HUD_OP_ERROR)
+                return op;
+        }
+        if (g_bmp_gap)
+            usleep(g_bmp_gap * 1000u);
+    }
+    return op;
+}
+
 /* the car (F80 6WA): tx 0 above ~2 KB is refused 0c 01, and the next message after that is refused 0c 01 too
    (its reassembly still busy); so tx 1, and up to 3 tries while the answer is a segmentation error */
 static int hud_bitmap_try(u16 h, const struct bmp *b, u32 wait_ms, u32 *bytes)
@@ -493,6 +601,8 @@ static void bmp_env(void)
     const char *q = getenv("SP_BMPHDR"); /* e.g. 01010000 */
     int i;
     g_bmp_tx = env_num("SP_TX", 1, 0, 7); /* tx 0 is refused 0c 01 above ~2 KB on the 6WA */
+    g_bmp_seg = (int)env_num("SP_SEG", 0, 0, 438);
+    g_bmp_rle16 = (int)env_num("SP_RLE16", 0, 0, 1);
     for (i = 0; q && i < 4 && q[2 * i] && q[2 * i + 1]; i++) {
         int a = q[2 * i], c = q[2 * i + 1];
         a = a <= '9' ? a - '0' : (a | 32) - 'a' + 10;
@@ -706,13 +816,19 @@ static int hud_seq(const struct hud_call *c, int n, const char *what)
    picture 6 the visible one, the texts emptied, the street text hidden. */
 static int clear_hud(void)
 {
-    struct hud_call s[8], c[10];
+    struct hud_call s[8], c[16];
     int n = hud_clear_seq(s), k = 0, i;
     c[k++] = s[0]; /* panel off */
     c[k++] = s[1]; /* 5 emptied */
     c[k++] = s[2]; /* 6 emptied */
     hud_vis(&c[k++], HUD_BUF_A, 0);
-    hud_vis(&c[k++], HUD_BUF_B, 1);
+    hud_vis(&c[k++], HUD_BUF_B, g_buf_a == 5);
+    if (g_buf_a != 5) { /* the big surfaces 19/20: 5 and 6 emptied and hidden too (their frame made the black Pi over 19) */
+        hud_remove_all(&c[k++], 5);
+        hud_remove_all(&c[k++], 6);
+        hud_vis(&c[k++], 5, 0);
+        hud_vis(&c[k++], 6, 0);
+    }
     for (i = 3; i < n; i++)
         c[k++] = s[i];
     return hud_seq(c, k, "clear");
@@ -1854,11 +1970,13 @@ static void sp_read_cfg(struct sp_cfg *k)
     }
     k->large = 6; /* photo (default: as the car photo of 2026-12-01), info (revs as a text bar), M, large: everything in the picture buffer (seen on an F30); wide: the rev line in the lane layer */
     snprintf(p, sizeof p, "%s/sport-layout", g_dir);
-    if (read_small(p, b, sizeof b) > 0)
-        k->large = b[0] == 'c' ? 0 : b[0] == 'l' ? 1 : b[0] == 's' ? 3 : b[0] == 'm' ? 4 : b[0] == 'i' ? 5 : b[0] == 'p' ? 6 : 2;
+    if (g_buf_a == 19)
+        k->large = 3; /* the big surface 250 x 116: segments (10 slanted rev cells, big gear, mode) */
+    if (read_small(p, b, sizeof b) > 0 && !(g_buf_a == 19 && b[0] == 'p')) /* photo is the 120 x 72 design: not on 19 */
+        k->large = b[0] == 'c' ? 0 : b[0] == 'l' ? 1 : b[0] == 's' ? 3 : b[0] == 'm' ? 4 : b[0] == 'i' ? 5 : b[0] == 'p' ? 6 : b[0] == 'b' ? 7 : 2;
     q = getenv("SP_LAYOUT");
     if (q && *q)
-        k->large = q[0] == 'c' ? 0 : q[0] == 'l' ? 1 : q[0] == 's' ? 3 : q[0] == 'm' ? 4 : q[0] == 'i' ? 5 : q[0] == 'p' ? 6 : 2;
+        k->large = q[0] == 'c' ? 0 : q[0] == 'l' ? 1 : q[0] == 's' ? 3 : q[0] == 'm' ? 4 : q[0] == 'i' ? 5 : q[0] == 'p' ? 6 : q[0] == 'b' ? 7 : 2;
     k->text_h = k->large ? 0 : 3; /* large: the mode drawn right of the gear; classic: the cluster's distance text */
     k->text_full = 0;
     snprintf(p, sizeof p, "%s/sport-text", g_dir);
@@ -2009,6 +2127,19 @@ static void sp_demo(u32 t, int *rpm, char *gear, int *mode)
 }
 
 /* ImageGetSize (C04) of handle h on 82/00: 1 with *w x *ht, 0 when the cluster gives no size in 1.5 s */
+/* the cluster acknowledges a picture at once (~40 ms with the engine running) but draws it later, one by one: on
+   2026-12-04 14:38 83 pictures in 30 s left it busy for ~30 s more (ImageGetSize unanswered until then; the HUD
+   showed gear 2 in 6th). ImageGetSize answers after the pictures before it are drawn, so asking it after each
+   picture waits for the drawing: no queue builds up. Returns the ms it took, or -1 */
+static int hud_measure(u16 h, u32 *w, u32 *ht);
+static int hud_drawn(u16 h)
+{
+    u32 w = 0, ht = 0, t = now_us();
+    if (!hud_measure(h, &w, &ht))
+        return -1;
+    return (int)((now_us() - t) / 1000u);
+}
+
 static int hud_measure(u16 h, u32 *w, u32 *ht)
 {
     u8 p[2];
@@ -2041,11 +2172,63 @@ static int hud_measure(u16 h, u32 *w, u32 *ht)
 }
 
 static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_night, u32 *changes);
+static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes);
+
+/* Big sport HUD: the second layout's surfaces 19/20 (250 x 116, frame 16) seen on the F80 HUD, drawn with the same
+   polygon calls as 5/6. Default on; the file sport-bufs saying 5 (or SP_BUFS) keeps 5/6. Refused: back to 5/6. */
+static void bufs_set(int big)
+{
+    if (big) {
+        g_buf_a = 19;
+        g_buf_b = 20;
+        g_frame2 = 16;
+        g_hud_max = 20;
+    } else {
+        g_buf_a = 5;
+        g_buf_b = 6;
+        g_frame2 = 0;
+        g_hud_max = 6;
+    }
+}
+
+static void bufs_choose(void)
+{
+    char p[200], b[8];
+    int big;
+    if (g_bufs_env)
+        return;
+    if (g_big_off && g_big_soft && now_us() - g_big_t >= 60000000u) /* a passing refusal: the big surface again */
+        g_big_off = g_big_soft = 0;
+    big = !g_big_off;
+    snprintf(p, sizeof p, "%s/sport-bufs", g_dir);
+    if (read_small(p, b, sizeof b) > 0 && b[0] == '5')
+        big = 0;
+    bufs_set(big);
+}
+
+static void bufs_fallback(int soft, const char *why)
+{
+    char b[200];
+    snprintf(b, sizeof b, "big surface 19/20: %s - the sport HUD goes back to surfaces 5/6", why);
+    svc_event(b);
+    g_big_off = 1;
+    g_big_soft = soft;
+    g_big_t = now_us();
+    bufs_set(0);
+}
 
 /* the session, and after it the lane layer emptied (the wide layout), as the factory navigation leaves it: 10 shown */
 static int sp_session(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_night, u32 *changes)
 {
-    int r = sp_session2(cfg, dev, white, c_day, c_night, changes);
+    int r;
+    {
+        struct sp_cfg K0;
+        sp_read_cfg(&K0);
+        if (K0.large == 7)
+            return sp_session_bmp(cfg, dev, changes);
+    }
+    bufs_choose();
+    r = sp_session2(cfg, dev, white, c_day, c_night, changes);
     if (sp_wide()) {
         struct hud_call c[3];
         int i;
@@ -2057,6 +2240,526 @@ static int sp_session(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_n
         g_hud_max = HUD_BUF_B;
     }
     return r;
+}
+
+/* layout "bitmap" (sport-layout b / SP_LAYOUT=b): no drawing calls at all - the whole sport HUD is ONE picture on
+   surface 19 (250 x 116, HUD and cluster), coded NBT_RLE16 as the NBT's own navigation codes pictures for the F80
+   6WA (BitmapType 0x83, 16-bit ARGB1555; the car showed it sharp on 2026-12-02). A new picture only when the lit
+   cells (10), the gear or the mode change; each one replaces the last (one picture per handle in the cluster). */
+/* our two pictures off the HUD: emptied and hidden (before the BMW navigation, a route or another client draws,
+   and at the end) - the simulation showed the last picture staying over the guidance (2026-12-04) */
+static void bmp_layers_off(void)
+{
+    struct hud_call c;
+    hud_remove_all(&c, 20);
+    hud_send(&c, 1000, 0, 0);
+    hud_vis(&c, 20, 0);
+    hud_send(&c, 1000, 0, 0);
+    hud_remove_all(&c, 19);
+    hud_send(&c, 1000, 0, 0);
+    hud_vis(&c, 19, 0);
+    hud_send(&c, 1000, 0, 0);
+}
+
+static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
+{
+    struct sp_cfg K;
+    struct hud_call c[1];
+    u32 t0 = now_us(), t_poll = 0, t_route = 0, t_log = 0, w = 0, ht = 0, bytes = 0, sends = 0, ms_sum = 0, ms_max = 0, oks = 0;
+    u32 secs = dev ? env_num("SL_SECONDS", 300, 5, 86400) : 0, log_s = env_num("SP_LOG", 2, 0, 60);
+    u32 demo = dev ? env_num("SL_DEMO", 0, 0, 1) : 0;
+    int lo = (int)env_num("SP_BMP_LO", 1000, 0, 9000), hi = (int)env_num("SP_BMP_HI", 7000, 1000, 9900);
+    int clr = (int)env_num("SP_BMPCLR", 0, 0, 1);
+    /* two layers (Tuan Vu's video 14:56: his band follows the revs at once - he sends only what changes): 19 holds
+       what changes seldom (gear, mode, labels, the unlit band), 20 only the lit band, ~1 KB a picture */
+    int two = 0, d_static = 0, band_shown = 1;
+    static struct bmp crop, lay;
+    u32 sent_seq = 0, t_band = 0;
+    const char *fix_gear = dev ? env_str("SP_GEAR", "") : "";
+    int fix_mode = dev && *env_str("SP_MODE", "") ? (int)env_num("SP_MODE", 3, 0, 255) : -1;
+    int rpm = 0, mode_v = -1, lit = 0, d_lit = -1, fails = 0, style_tv = *env_str("SP_BMPSTYLE", "") == 't';
+    int tyre_demo = dev ? (int)env_num("SP_TYRE_DEMO", 0, 0, 1) : 0, tyres_on = 0, d_tp[4] = { -9, -9, -9, -9 },
+        d_tt[4] = { -9, -9, -9, -9 };
+    u32 t_tyre_ask = 0, t_stopped = now_us();
+    /* catching up with the engine (owner 14:39: the band lags the revs): the revs come ~N times a second (CD0) and a
+       picture takes ~T ms to reach the HUD, so the band is drawn where the revs WILL be: rpm + slope x (age + T) */
+    int slope = 0, p_rpm = 0, pred = (int)env_num("SP_PRED", 0, 0, 1), lead_max = (int)env_num("SP_PREDMAX", 200, 0, 800),
+        pred_down = (int)env_num("SP_PREDDOWN", 0, 0, 1);
+    u32 bmp_min_us = env_num("SP_BMPMIN", 0, 0, 2000) * 1000u, sync_sum = 0, sync_n = 0, sync_max = 0, sync_miss = 0;
+    int sync_on = (int)env_num("SP_SYNC", 1, 0, 1), nocrop = (int)env_num("SP_NOCROP", 0, 0, 1);
+    u32 p_seq = 0, p_us = 0, bc_n = 0, t_rate = now_us(), bc_rate = 0, ms_ema = 250;
+    char gear = 0, d_gear = 1, d_mode[16], b[200];
+    const char *mode_txt = "";
+    u16 H = 19;
+    /* the band as a POLYGON (sport-band "p" / SP_BANDPOLY=1, car 2026-12-04 14:44: the cluster takes ~720 ms to draw
+       each bitmap, cropped or whole - a bitmap band moves ~1.3 times a second at best). The picture on 19 keeps
+       what changes seldom (outline, ticks, labels, stripes, gear, mode); the lit band is one filled polygon on 20
+       (SP_BANDH): rising = ONE AddPolygon call (stacked over the last), falling / the shift colour = RemoveAll, fill,
+       AddPolygon. Every ~2 s ImageGetSize on 20 says how long the cluster took to draw it (logged). */
+    int poly = 0, band_h = (int)env_num("SP_BANDH", 20, 1, 0x40), d_band = -1, band_items = 0, band_col = -1;
+    int lit_col = (int)env_num("SP_LITCOL", 6, 0, 255), sh_day = (int)env_num("SP_SHIFTCOL", 8, 0, 255),
+        sh_night = (int)env_num("SP_SHIFTCOLN", 4, 0, 255);
+    u32 band_n = 0, band_add = 0, band_redraw = 0, band_ms_sum = 0, band_ms_max = 0, band_bad = 0, t_bmeas = 0,
+        bdraw_sum = 0, bdraw_n = 0, bdraw_max = 0, bdraw_miss = 0, band_gap = env_num("SP_BANDGAP", 5, 0, 50) * 1000u;
+
+    sp_read_cfg(&K);
+    svc_read(cfg);
+    g_hud_max = 0x40; /* 19, 20 and 16 are above the old layouts' limit: without this every set-up call was refused
+                         locally (car 14:11: "refused to send 204 0013 01", 19 never shown, the HUD empty) */
+    g_bmp_nowait = (int)env_num("SP_SEGNOWAIT", 1, 0, 1); /* car 14:19: ~360 ms a picture, all accepted (waiting for each: ~1.6 s) */
+    /* the pause after each segment was most of a picture's time (car 14:19: ~26 ms a segment with 20 ms pause): now
+       none, and 4 ms more after each picture the cluster does not take (up to 20) */
+    g_bmp_gap = env_num("SP_SEGGAP", 0, 0, 200);
+    g_bmp_rle16 = 1;
+    g_bmp_hdr[0] = 0x83;
+    g_bmp_hdr[1] = 1;
+    g_bmp_hdr[2] = 1;
+    g_bmp_hdr[3] = 0;
+    g_bmp_seg = (int)env_num("SP_SEG", 438, 50, 438);
+    g_bmp_tx = env_num("SP_TX", 0, 0, 7);
+    g_bmp_tgahdr = -1;
+    g_bmp_raw = 0;
+    g_bmp_geo = 0;
+    g_bmp_x = 0;
+    if (!hud_measure(H, &w, &ht) || w < 200 || ht < 100 || w > BMP_MAX_W || ht > BMP_MAX_H) {
+        snprintf(b, sizeof b, "bitmap HUD: surface 19 has no usable size (%u x %u): HUD off or M View? tried again", w, ht);
+        svc_event(b);
+        return SV_FAIL;
+    }
+    clear_hud();
+    hud_vis(&c[0], 5, 0);
+    hud_send(&c[0], 1000, 0, 0);
+    hud_vis(&c[0], 6, 0);
+    hud_send(&c[0], 1000, 0, 0);
+    hud_remove_all(&c[0], 20);
+    hud_send(&c[0], 1000, 0, 0);
+    hud_vis(&c[0], 20, 0);
+    hud_send(&c[0], 1000, 0, 0);
+
+    hud_remove_all(&c[0], H);
+    hud_send(&c[0], 1000, 0, 0);
+    /* black patches over the picture (car photos 14:06, 14:27: in rev cells and the gear, changing with the picture):
+       the panel (1) and 16 are shown with 19 since the first picture tests; the old big layout's comment says the 5/6
+       frame drew a black shape over 19. SP_BMPFRAME / SP_BMP16 (0/1) say which of them is shown (a test). */
+    {
+        /* owner 14:44 (Tuan Vu's video has no black): the black is the old picture's trapezoid - the navigation
+           panel (instance 1) drawn black over 19 where they overlap. So the panel is hidden by default; the file
+           sport-bmpframe saying 1 (or SP_BMPFRAME=1) shows it again, should 19 need it. */
+        int fr = 0, s16 = (int)env_num("SP_BMP16", 1, 0, 1);
+        {
+            char pp[200], bb[8];
+            snprintf(pp, sizeof pp, "%s/sport-bmpframe", g_dir);
+            if (read_small(pp, bb, sizeof bb) > 0)
+                fr = bb[0] == '1';
+            if (getenv("SP_BMPFRAME"))
+                fr = (int)env_num("SP_BMPFRAME", 0, 0, 1);
+            /* ONE picture (19): with a second one on 20 the car lost the picture as soon as the engine ran (2026-12-04
+               09:29..09:31: fine with the engine off, broken pieces with the revs moving - the cluster redraws the
+               HUD often then, and the two pictures spoil each other). SP_BMP2L=1 only for tests */
+            if (getenv("SP_BMP2L"))
+                two = (int)env_num("SP_BMP2L", 1, 0, 1);
+            snprintf(pp, sizeof pp, "%s/sport-band", g_dir);
+            if (read_small(pp, bb, sizeof bb) > 0)
+                poly = bb[0] == 'p';
+            if (getenv("SP_BANDPOLY"))
+                poly = (int)env_num("SP_BANDPOLY", 1, 0, 1);
+            if (poly)
+                two = 0;
+        }
+        hud_remove_all(&c[0], 16);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], HUD_FRAME, fr);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 16, s16);
+        hud_send(&c[0], 1000, 0, 0);
+        if (two) {
+            hud_vis(&c[0], 20, 1);
+            hud_send(&c[0], 1000, 0, 0);
+        }
+        if (poly) {
+            hud_remove_all(&c[0], (u16)band_h);
+            hud_send(&c[0], 1000, 0, 0);
+            hud_vis(&c[0], (u16)band_h, 1);
+            hud_send(&c[0], 1000, 0, 0);
+        }
+        snprintf(b, sizeof b, "bitmap HUD: panel 1 %s, 16 emptied and %s, %s", fr ? "shown" : "hidden", s16 ? "shown" : "hidden",
+                 poly ? "picture 19 + the band as a polygon" : two ? "two layers (19 + 20)" : "one picture (19)");
+        svc_event(b);
+    }
+    hud_vis(&c[0], H, 1);
+    hud_send(&c[0], 1000, 0, 0);
+    d_mode[0] = 0;
+    snprintf(b, sizeof b, "bitmap HUD: surface 19 %u x %u, NBT RLE16, seg %d tx %u%s gap %u ms, rev cells %d..%d rpm", w, ht,
+             g_bmp_seg, g_bmp_tx, g_bmp_nowait ? " no-wait" : "", g_bmp_gap, lo, hi);
+    svc_event(b);
+    for (;;) {
+        u32 now = now_us();
+        g_alive_us = now;
+        if (g_stop || (dev && (g_dev_end_us ? (int)(now - g_dev_end_us) >= 0 : now - t0 >= secs * 1000000u))) {
+            bmp_layers_off();
+            clear_hud();
+            return SV_STOP;
+        }
+        if (g_foreign && !g_force) {
+            u32 t = now_us();
+            bmp_layers_off();
+            while (now_us() - t < 1500000u && !route_active() && svc_sleep(100))
+                ;
+            return route_active() ? SV_ROUTE : SV_FOREIGN;
+        }
+        if (!dsi_up())
+            return SV_LOST;
+        if (!g_force && now - t_route >= 500000u) {
+            t_route = now;
+            if (route_active()) {
+                bmp_layers_off();
+                return SV_ROUTE;
+            }
+        }
+        if (now - t_poll >= 250000u) {
+            t_poll = now;
+            svc_read(cfg);
+            if (dev)
+                cfg->on = 1;
+            if (!cfg->on) {
+                bmp_layers_off();
+                clear_hud();
+                return SV_OFF;
+            }
+            if (cfg->car.v[4] > 0 && !g_force) {
+                bmp_layers_off();
+                return SV_NAV;
+            }
+            if (!demo) {
+                mode_v = fix_mode >= 0 ? fix_mode : cfg->car.v[0];
+                mode_txt = sp_mode_text(&K, mode_v);
+            }
+        }
+        if (demo) {
+            int dm;
+            char dg;
+            sp_demo((now - t0) / 1000u, &rpm, &dg, &dm);
+            gear = dg;
+            mode_txt = sp_mode_text(&K, dm);
+        } else {
+            rpm = us_since(g_bc_us, now) > 1000000u ? 0 : g_bc_rpm;
+            gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.nratios, gear);
+            if (g_bc_seq != p_seq) { /* a new rev sample: its slope (rpm per second), smoothed */
+                u32 seq = g_bc_seq, us = g_bc_us;
+                int r = g_bc_rpm;
+                u32 dt = us - p_us;
+                if (p_seq && dt >= 20000u && dt <= 600000u) {
+                    int inst = sl_sdiv((r - p_rpm) * 1000, (int)(dt / 1000u));
+                    slope = (slope * 1 + inst * 3) >> 2;
+                } else if (dt > 600000u)
+                    slope = 0;
+                p_seq = seq;
+                p_us = us;
+                p_rpm = r;
+                bc_n++;
+            }
+            if (now - t_rate >= 5000000u) {
+                bc_rate = bc_n;
+                bc_n = 0;
+                t_rate = now;
+            }
+            if (pred && rpm > 0) {
+                int lead = (int)(us_since(g_bc_us, now) / 1000u) + (int)ms_ema, add;
+                if (lead > lead_max)
+                    lead = lead_max;
+                add = sl_sdiv(slope * lead, 1000);
+                if (add < 0 && !pred_down) /* a falling rev (a shift): the sample already shows the drop; guessing
+                                              further down overshot in the simulation (sim 15:0x) */
+                    add = 0;
+                if (add > 2500)
+                    add = 2500;
+                if (add < -2500)
+                    add = -2500;
+                rpm += add;
+                if (rpm < 600)
+                    rpm = 600;
+                if (rpm > 9000)
+                    rpm = 9000;
+            }
+        }
+        if (style_tv) {
+            lit = 0; /* 10 cells from lo to hi rpm, no division: count the steps */
+            if (rpm > lo) {
+                int step = 0, r;
+                for (r = hi - lo; r >= 10; r -= 10)
+                    step++; /* (hi - lo) / 10 */
+                for (r = lo + step; r <= rpm && lit < 10; r += step)
+                    lit++;
+            }
+        } else /* the M band: in 80-rpm steps (2 px on the flat part); the shift colour at once */
+            lit = rpm <= 0 ? 0 : rpm >= MH_SHIFT ? 10000 : (int)sl_udiv((u32)rpm + 40u, 80u) * 80;
+        if (poly && !style_tv) /* the polygon band in 40-rpm steps (1.2 px), the shift colour as +100000 */
+            lit = rpm <= 0 ? 0 : (int)sl_udiv((u32)rpm + 20u, 40u) * 40 + (rpm >= MH_SHIFT ? 100000 : 0);
+        { /* the tyre screen (sport-tyres: off | stop (default) | always): asked every 5 s, shown when stopped 5 s */
+            int tp[4], tt[4], j, any = 0, spd = demo ? 0 : cfg->car.v[6], want;
+            if (K.tyre_mode && g_veh && now - t_tyre_ask >= 5000000u) {
+                t_tyre_ask = now;
+                dsi_send(g_veh, 0x05, 0x00, 0xC02, 1, 0, 0);
+                dsi_send(g_veh, 0x05, 0x00, 0xC09, 1, 0, 0);
+            }
+            for (j = 0; j < 4; j++) {
+                u16 rp = g_tyre_p[j], rt = g_tyre_t[j];
+                tp[j] = !g_tyre_p_us || rp >= 0xFFF0 ? -1 : (int)sl_udiv((u32)rp, (u32)K.tyre_div);
+                tt[j] = !g_tyre_t_us || rt >= 0xFFF0 ? -999 : (int)rt - 40;
+                if (tp[j] > 500 || tp[j] < 20)
+                    tp[j] = -1;
+                if (tt[j] > 150 || tt[j] < -40)
+                    tt[j] = -999;
+                if (tp[j] >= 0 || tt[j] > -100)
+                    any = 1;
+            }
+            if (tyre_demo) {
+                static const int dp[4] = { 230, 232, 240, 180 }, dt[4] = { 28, 29, 31, 35 };
+                for (j = 0; j < 4; j++)
+                    tp[j] = dp[j], tt[j] = dt[j];
+                any = 1;
+            }
+            if (spd != 0)
+                t_stopped = now;
+            want = K.tyre_mode == 2 || tyre_demo || (K.tyre_mode == 1 && any && spd == 0 && now - t_stopped >= 5000000u);
+            if (want) {
+                int same = tyres_on;
+                for (j = 0; j < 4 && same; j++)
+                    same = tp[j] == d_tp[j] && tt[j] == d_tt[j];
+                if (!same) {
+                    u32 ts = now_us();
+                    int op;
+                    g_bmp_x = g_bmp_y = 0;
+                    if ((two || poly) && !tyres_on) { /* the band layer hidden (one short call), shown again with the revs */
+                        hud_vis(&c[0], poly ? (u16)band_h : 20, 0);
+                        hud_send(&c[0], 1000, 0, 0);
+                    }
+                    mh_tyres(&g_bmp, tp, tt, K.tyre_warn);
+                    op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                    if (!tyres_on) {
+                        snprintf(b, sizeof b, "bitmap HUD: tyre screen %d %d %d %d (bar x 100), %d %d %d %d C, %u ms, %s", tp[0],
+                                 tp[1], tp[2], tp[3], tt[0], tt[1], tt[2], tt[3], (now_us() - ts) / 1000u,
+                                 op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted");
+                        svc_event(b);
+                    }
+                    for (j = 0; j < 4; j++)
+                        d_tp[j] = tp[j], d_tt[j] = tt[j];
+                    tyres_on = 1;
+                }
+                usleep(5000);
+                continue;
+            }
+            if (tyres_on) { /* moving again: the rev picture */
+                tyres_on = 0;
+                d_lit = -1;
+                d_band = -1;
+                d_static = 0;
+                band_shown = 0;
+            }
+        }
+        /* at most one band picture per rev reading (CD0, ~10 a second): more only loads the MOST bus (the car felt
+           laggy, 2026-12-04); the demo has no readings: every 100 ms */
+        /* car 2026-12-04 09:39: a ~4 KB picture took 110 ms all told - faster than the revs come (~100 ms apart):
+           with the look-ahead on, a picture may go between two readings too (the band moved on by the slope), at
+           most one per SP_BMPMIN ms (80), so the band moves ~12 times a second instead of ~9 */
+        /* 2026-12-04 13:10 the car: "very laggy, nothing like the cluster" - not reproduced in the simulation, which
+           cannot know whether the cluster draws each picture as it acknowledges it or queues them: at most one
+           picture per SP_BMPMIN ms (200 = 5 a second) and no look-ahead by default until the car's log says more */
+        if (poly && !style_tv) {
+            if (!d_static || gear != d_gear || !str_eq(mode_txt, d_mode)) { /* the static picture: seldom */
+                u32 ts = now_us(), ms;
+                int bx = 0, by = 0, i2, op;
+                mh_part(&g_bmp, 0, gear ? gear : '-', mode_txt, 1);
+                mh_part(&lay, 0, gear ? gear : '-', mode_txt, 2); /* rpm 0: the zone stripes only */
+                for (i2 = 0; i2 < 250 * 116; i2++)
+                    if (lay.px[i2] >> 24)
+                        g_bmp.px[i2] = lay.px[i2];
+                if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
+                    g_bmp_x = bx, g_bmp_y = by;
+                    op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                } else
+                    op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                g_bmp_x = g_bmp_y = 0;
+                ms = (now_us() - ts) / 1000u;
+                sends++;
+                ms_sum += ms;
+                if (ms > ms_max)
+                    ms_max = ms;
+                if (op != HUD_OP_RESULTACK) {
+                    if (++fails >= 5) {
+                        snprintf(b, sizeof b, "bitmap HUD: 5 pictures in a row not accepted (last %04x): set up again", bmp_err());
+                        svc_event(b);
+                        return SV_FAIL;
+                    }
+                } else {
+                    fails = 0;
+                    oks++;
+                }
+                d_static = 1;
+                d_gear = gear;
+                snprintf(d_mode, sizeof d_mode, "%s", mode_txt);
+                (*changes)++;
+            }
+            if (lit != d_band && now - t_band >= band_gap && (demo || g_bc_seq != sent_seq || d_band < 0)) {
+                int r = lit >= 100000 ? lit - 100000 : lit, xy[16], np = mh_band_poly(r, xy), op = HUD_OP_RESULTACK;
+                int col = lit >= 100000 ? (g_night == 1 ? sh_night : sh_day) : lit_col;
+                u32 ts = now_us(), ms;
+                sent_seq = g_bc_seq;
+                t_band = now;
+                if (!band_shown) {
+                    hud_vis(&c[0], (u16)band_h, 1);
+                    hud_send(&c[0], 0, 0, 0);
+                    band_shown = 1;
+                }
+                if (!np || d_band < 0 || lit < d_band || col != band_col || band_items >= 40) {
+                    hud_remove_all(&c[0], (u16)band_h); /* falling, the shift colour or a long stack: anew */
+                    hud_send(&c[0], 0, 0, 0);
+                    band_items = 0;
+                    band_redraw++;
+                    if (np) {
+                        hud_line_width(&c[0], (u16)band_h, 0); /* as the old layouts always did before a fill */
+                        hud_send(&c[0], 0, 0, 0);
+                        hud_fill(&c[0], (u16)band_h, (u8)col);
+                        hud_send(&c[0], 0, 0, 0);
+                        band_col = col;
+                    }
+                } else
+                    band_add++; /* rising: one call, over the last shape */
+                if (np) {
+                    hud_poly(&c[0], (u16)band_h, (u16)band_items++, xy, np);
+                    op = hud_send(&c[0], 300, 0, 0);
+                }
+                if (np && op != HUD_OP_RESULTACK)
+                    band_bad++;
+                ms = (now_us() - ts) / 1000u;
+                band_n++;
+                band_ms_sum += ms;
+                if (ms > band_ms_max)
+                    band_ms_max = ms;
+                d_band = lit;
+                d_lit = lit;
+                (*changes)++;
+                if (now - t_bmeas >= 2000000u) { /* how long the cluster takes to DRAW it */
+                    int d = hud_drawn((u16)band_h);
+                    t_bmeas = now_us();
+                    if (d < 0)
+                        bdraw_miss++;
+                    else {
+                        bdraw_sum += (u32)d;
+                        bdraw_n++;
+                        if ((u32)d > bdraw_max)
+                            bdraw_max = (u32)d;
+                    }
+                }
+            }
+        } else if ((lit != d_lit && now - t_band >= bmp_min_us &&
+             (demo || g_bc_seq != sent_seq || (pred && slope > 0))) ||
+            gear != d_gear ||
+            !str_eq(mode_txt, d_mode)) {
+            u32 ts = now_us(), ms;
+            int op;
+            sent_seq = g_bc_seq;
+            t_band = now;
+            if (two && !style_tv) {
+                int r = lit >= 10000 ? rpm : lit;
+                op = HUD_OP_RESULTACK;
+                if (!d_static || gear != d_gear || !str_eq(mode_txt, d_mode)) { /* the shift red only on the band
+                    layer: no 4 KB static picture at each shift (simulation 15:0x: +100 ms at the shift) */
+                    /* whole-surface pictures only: the cropped ones (placed at X, Y) came out as a few broken
+                       pieces on the car (2026-12-04 09:29, photo IMG_5204); 250 x 116 at 0, 0 is what showed right */
+                    mh_part(&g_bmp, 0, gear ? gear : '-', mode_txt, 1);
+                    g_bmp_x = g_bmp_y = 0;
+                    op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                    d_static = 1;
+                }
+                mh_part(&g_bmp, r, gear ? gear : '-', mode_txt, 2);
+                g_bmp_x = g_bmp_y = 0;
+                if (hud_bitmap_try(20, &g_bmp, 1000, &bytes) != HUD_OP_RESULTACK)
+                    op = -1;
+                g_bmp_x = g_bmp_y = 0;
+                if (!band_shown) { /* after the tyre screen: the band layer back once its new picture is in */
+                    hud_vis(&c[0], 20, 1);
+                    hud_send(&c[0], 1000, 0, 0);
+                    band_shown = 1;
+                }
+            } else if (!style_tv) {
+                /* one picture: the static part (smooth) and the lit band (crisp, fewer bytes), cut to the drawn box -
+                   placed at X, Y (the engine-off photo 09:31 showed the cut picture in its right place) */
+                int r = lit >= 10000 ? rpm : lit, bx = 0, by = 0, i2;
+                mh_part(&g_bmp, r, gear ? gear : '-', mode_txt, 1); /* r: the gear red at the shift */
+                mh_part(&lay, r, gear ? gear : '-', mode_txt, 2);
+                for (i2 = 0; i2 < 250 * 116; i2++)
+                    if (lay.px[i2] >> 24)
+                        g_bmp.px[i2] = lay.px[i2];
+                if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
+                    g_bmp_x = bx, g_bmp_y = by;
+                    op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                } else
+                    op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                g_bmp_x = g_bmp_y = 0;
+                if (sync_on && op == HUD_OP_RESULTACK) { /* wait until it is drawn (see hud_drawn) */
+                    int d = hud_drawn(H);
+                    if (d < 0)
+                        sync_miss++;
+                    else {
+                        sync_sum += (u32)d;
+                        sync_n++;
+                        if ((u32)d > sync_max)
+                            sync_max = (u32)d;
+                    }
+                }
+            } else {
+                tv_frame(&g_bmp, lit, gear ? gear : '-', mode_txt);
+                if (clr) {
+                    hud_remove_all(&c[0], H);
+                    hud_send(&c[0], 1000, 0, 0);
+                }
+                op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+            }
+            ms = (now_us() - ts) / 1000u;
+            ms_ema = (ms_ema * 3 + ms) >> 2;
+            sends++;
+            ms_sum += ms;
+            if (ms > ms_max)
+                ms_max = ms;
+            if (op != HUD_OP_RESULTACK) {
+                if (g_bmp_gap < 20) {
+                    g_bmp_gap += 4;
+                    snprintf(b, sizeof b, "bitmap HUD: a picture not taken (%04x): %u ms between segments now", bmp_err(),
+                             g_bmp_gap);
+                    svc_event(b);
+                }
+                if (++fails >= 5) {
+                    snprintf(b, sizeof b, "bitmap HUD: 5 pictures in a row not accepted (last %04x): set up again", bmp_err());
+                    svc_event(b);
+                    return SV_FAIL;
+                }
+            } else {
+                fails = 0;
+                oks++;
+            }
+            d_lit = lit;
+            d_gear = gear;
+            snprintf(d_mode, sizeof d_mode, "%s", mode_txt);
+            (*changes)++;
+        }
+        if (log_s && now - t_log >= log_s * 1000000u) {
+            t_log = now;
+            snprintf(b, sizeof b, "bitmap HUD: rpm %d (engine %d) gear %c mode %s; %u pictures (%u accepted), last %u bytes, sent %u ms "
+                     "avg; drawn %u ms avg %u max, %u not confirmed; revs %u per 5 s",
+                     rpm, g_bc_rpm, gear ? gear : '-', mode_txt, sends, oks, bytes, sends ? sl_udiv(ms_sum, sends) : 0,
+                     sync_n ? sl_udiv(sync_sum, sync_n) : 0, sync_max, sync_miss, bc_rate);
+            svc_log(b);
+            if (poly) {
+                snprintf(b, sizeof b, "polygon band on %d: %u updates (%u one-call rises, %u redraws), call %u ms avg %u max, "
+                         "%u not taken; cluster drew it in %u ms avg %u max (%u checks, %u unanswered)",
+                         band_h, band_n, band_add, band_redraw, band_n ? sl_udiv(band_ms_sum, band_n) : 0, band_ms_max,
+                         band_bad, bdraw_n ? sl_udiv(bdraw_sum, bdraw_n) : 0, bdraw_max, bdraw_n, bdraw_miss);
+                svc_log(b);
+            }
+        }
+        usleep(5000);
+    }
 }
 
 static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_night, u32 *changes)
@@ -2113,6 +2816,10 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
             K.box[2] = (int)w;
             K.box[3] = (int)ht;
         }
+        if (g_buf_a == 19 && !g_bufs_env && !K.box_set && (w == 0 || ht == 0)) {
+            bufs_fallback(1, "it has no size now (M View or the HUD off?)");
+            return SV_RESIZE;
+        }
         sp_init(&H, K.box[0], K.box[1], K.box[2], K.box[3], white, orange, 7);
         if (sp_wide() && hud_measure(HUD_LANE_A, &lw, &lh) && lw >= 60 && lh >= 10 && lw <= 600 && lh <= 100)
             sp_lane_box(&H, (int)lw, (int)lh);
@@ -2122,8 +2829,17 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
     }
     H.text_h = (u16)K.text_h;
     sp_layout_text(K.text_full ? 2 : H.text_h != 0);
-    if (clear_hud() != 0) /* panel off, both pictures empty, 6 visible */
+    if (clear_hud() != 0) { /* panel off, both pictures empty, 6 visible */
+        if (g_buf_a != 5 && !g_bufs_env) {
+            bufs_fallback(1, "the cluster refused clearing it");
+            return SV_RESIZE;
+        }
+        if (g_big_soft) { /* 5/6 refused too: every surface was gone, not just 19 - try the big one again next time */
+            g_big_off = g_big_soft = 0;
+            svc_event("surfaces 5/6 refused too: the cluster's HUD is not ready; the big surface is tried again");
+        }
         return SV_FAIL;
+    }
     vis = HUD_BUF_B;
     hid = HUD_BUF_A;
     mode_drawn[0] = 0;
@@ -2156,6 +2872,10 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
             snprintf(b, sizeof b, "sport set-up: the cluster refused %u calls (last fkt %03x op %x: %02x %02x %02x %02x)",
                      g_errors - e0, g_err_fkt, g_err_op, g_err_p[0], g_err_p[1], g_err_p[2], g_err_p[3]);
             svc_event(b);
+            if (g_buf_a != 5 && !g_bufs_env) {
+                bufs_fallback(0, "the cluster refused the drawing calls");
+                return SV_RESIZE;
+            }
         }
     }
     vis = hid;
@@ -2182,6 +2902,8 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
         }
         if (!dsi_up())
             return SV_LOST;
+        if (g_big_off && g_big_soft && now - g_big_t >= 60000000u)
+            return SV_RESIZE; /* on 5/6 after a passing refusal of 19: try the big surface again */
         if (!K.box_set && K.large == 6 && g_buf_a == 5) { /* where is the picture now: HUD (120 x 72) or cluster (176 x 126) */
             if (!g_scan_on && now - t_meas >= 3000000u) {
                 u8 q[2];
@@ -2473,6 +3195,7 @@ static int run_sport(void)
                 out("shiftlight: SP_BUFS must be two different surfaces 5..64, e.g. 16,19\n");
                 return 2;
             }
+            g_bufs_env = 1;
             g_buf_a = (u16)(a < c ? a : c); /* hud_call_ok wants the lower one as A */
             g_buf_b = (u16)(a < c ? c : a);
             g_hud_max = g_buf_b > g_frame2 ? g_buf_b : g_frame2;
@@ -2685,6 +3408,225 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
+    if (env_num("SP_POLYPROBE", 0, 0, 1)) {
+        /* car 2026-12-04 14:56: the polygon band on 20 was taken (every call answered, ~250 ms) but nothing showed.
+           Which surface shows a filled polygon with the bitmap HUD? Five phases of SP_EACH s (8), phase k drawing k
+           white bars (so a video tells them apart), 2 s empty between:
+           1 bars on 20, the picture on 19   2 bars on 20, 19 hidden   3 as 1 with the panel (1) shown
+           4 bars on 19 OVER its picture      5 bars on 5/6 with the panel shown (the old layout's surfaces) */
+        static const char *pn[5] = { "20 over picture 19", "20 alone (19 hidden)", "20 + picture 19 + panel 1 shown",
+                                     "19 itself, after its picture", "5/6 with panel 1 shown" };
+        u32 each = env_num("SP_EACH", 8, 2, 60), t0, bytes = 0;
+        int k, i, op;
+        struct hud_call c[1];
+        g_hud_max = 0x40;
+        g_bmp_nowait = 1;
+        g_bmp_gap = 0;
+        g_bmp_rle16 = 1;
+        g_bmp_hdr[0] = 0x83, g_bmp_hdr[1] = 1, g_bmp_hdr[2] = 1, g_bmp_hdr[3] = 0;
+        g_bmp_seg = 438;
+        g_bmp_tx = 0;
+        g_bmp_tgahdr = -1;
+        g_bmp_raw = 0;
+        g_bmp_geo = 0;
+        g_bmp_x = g_bmp_y = 0;
+        clear_hud();
+        for (k = 1; k <= 5 && !g_stop; k++) {
+            u16 h = k <= 3 ? 20 : k == 4 ? 19 : 6, j;
+            u16 all[6] = { 5, 6, 19, 20, 16, HUD_FRAME };
+            for (j = 0; j < 6; j++) { /* everything off and empty */
+                if (all[j] != HUD_FRAME) {
+                    hud_remove_all(&c[0], all[j]);
+                    hud_send(&c[0], 1000, 0, 0);
+                }
+                hud_vis(&c[0], all[j], 0);
+                hud_send(&c[0], 1000, 0, 0);
+            }
+            usleep(2000000);
+            OUTF("POLY phase %d (%d bars): %s\n", k, k, pn[k - 1]);
+            hud_vis(&c[0], HUD_FRAME, k == 3 || k == 5);
+            hud_send(&c[0], 1000, 0, 0);
+            hud_vis(&c[0], 16, 1);
+            hud_send(&c[0], 1000, 0, 0);
+            if (k != 2 && k != 5) { /* the static picture on 19 */
+                mh_part(&g_bmp, 0, 'P', "TEST", 1);
+                op = hud_bitmap_try(19, &g_bmp, 1000, &bytes);
+                hud_vis(&c[0], 19, 1);
+                hud_send(&c[0], 1000, 0, 0);
+                OUTF("POLY phase %d: picture on 19 %s (%u bytes)\n", k, op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes);
+            }
+            hud_line_width(&c[0], h, 0);
+            op = hud_send(&c[0], 1000, 0, 0);
+            OUTF("POLY phase %d: line width on %u: op %x\n", k, h, op);
+            hud_fill(&c[0], h, (u8)env_num("SP_LITCOL", 6, 0, 255));
+            op = hud_send(&c[0], 1000, 0, 0);
+            OUTF("POLY phase %d: fill on %u: op %x\n", k, h, op);
+            for (i = 0; i < k; i++) {
+                u32 lat = 0;
+                if (h == 6)
+                    hud_rect(&c[0], h, (u16)i, 10 + 22 * i, 30, 26 + 22 * i, 40);
+                else
+                    hud_rect(&c[0], h, (u16)(100 + i), 70 + 30 * i, 40, 90 + 30 * i, 52);
+                op = hud_send(&c[0], 1000, 0, &lat);
+                OUTF("POLY phase %d: bar %d on %u: op %x in %u ms\n", k, i + 1, h, op, lat / 1000u);
+            }
+            hud_vis(&c[0], h, 1);
+            hud_send(&c[0], 1000, 0, 0);
+            {
+                int d = hud_drawn(h);
+                OUTF("POLY phase %d: shown; ImageGetSize on %u after %d ms\n", k, h, d);
+            }
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < each * 1000000u) {
+                g_alive_us = now_us();
+                usleep(100000);
+            }
+        }
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
+    if (env_num("SP_BARPROBE", 0, 0, 1)) {
+        /* 6WA KOMBI 000025A6 (read 2026-12-02 14:5x): HUDTerminal 0x227 (7 bytes: handle, value u32, one more) sets a
+           BAR on handles 0x15/0x16 (21/22): fill = value x height / max (redrawn by the cluster at once, a 7-byte call);
+           0x229 (18 bytes: max u32 at bytes 8..11) sets the max. Which bar it is on the HUD is not known: this shows
+           21 and 22 and moves each from 0 to full and back in 8 s, so it can be seen (and timed: one call each step). */
+        u16 hs[2] = { 21, 22 };
+        int k, step;
+        g_hud_max = 0x40;
+        for (k = 0; k < 2 && !g_stop; k++) {
+            u8 q[18];
+            u32 t0, sent = 0, ok = 0;
+            int i;
+            for (i = 0; i < 18; i++)
+                q[i] = 0;
+            q[0] = 0, q[1] = (u8)hs[k], q[2] = 1;
+            dsi_send(g_hud, 0x82, 0x00, 0x204, HUD_OP_CALL, q, 3); /* visible */
+            usleep(200000);
+            q[2] = 0;
+            q[8] = 0, q[9] = 0, q[10] = 0x1F, q[11] = 0x40; /* max 8000 */
+            dsi_send(g_hud, 0x82, 0x00, 0x229, HUD_OP_CALL, q, 18);
+            usleep(200000);
+            OUTF("BAR %u: shown, max 8000 sent\n", hs[k]);
+            t0 = now_us();
+            for (step = 0; step <= 80 && !g_stop; step++) {
+                u32 v = (u32)(step <= 40 ? step : 80 - step) * 200u, t = now_us();
+                q[2] = (u8)(v >> 24), q[3] = (u8)(v >> 16), q[4] = (u8)(v >> 8), q[5] = (u8)v, q[6] = 0;
+                g_call_done = 0;
+                g_call_fkt = 0x227;
+                SL_BARRIER();
+                g_call_wait = 1;
+                if (dsi_send(g_hud, 0x82, 0x00, 0x227, HUD_OP_CALL, q, 7) == 0)
+                    sent++;
+                while (!g_call_done && now_us() - t < 200000u)
+                    usleep(2000);
+                g_call_wait = 0;
+                if (g_call_done && g_call_op == HUD_OP_RESULTACK)
+                    ok++;
+                else if (g_call_done && step < 3)
+                    OUTF("BAR %u: value %u answered op %x (%02x %02x %02x %02x)\n", hs[k], v, g_call_op, g_err_p[0],
+                         g_err_p[1], g_err_p[2], g_err_p[3]);
+                while (now_us() - t < 100000u)
+                    usleep(5000);
+            }
+            OUTF("BAR %u: %u values sent, %u answered OK, in %u ms\n", hs[k], sent, ok, (now_us() - t0) / 1000u);
+            q[0] = 0, q[1] = (u8)hs[k], q[2] = 0;
+            dsi_send(g_hud, 0x82, 0x00, 0x204, HUD_OP_CALL, q, 3);
+            usleep(1500000);
+        }
+        dsi_stop();
+        return 0;
+    }
+    if (env_num("SP_BMPREV", 0, 0, 0x40)) { /* the rev screen as one picture, five codings, SP_EACH s each: SP_BMPREV=<h> */
+        /* 2026-12-02: st1ng's coding showed the right colours over the whole 250 x 116 but with streaks. Which part is off:
+           1 runs n, segments of 200 bytes (st1ng)   2 the same, segments of 438   3 segments of 100
+           4 runs with n+1 counts (TGA), 200         5 runs n, one call (no segments). Surfaces 5 and 6 hidden (the notch). */
+        /* later (12:5x): all five streaked alike, so neither segments nor counts: the rows. Each row was 10..40 bytes, so
+           most rows started off a 4-byte boundary; if the Jade reads rows from aligned words, those rows come out wrong and
+           a white picture (all ff) cannot show it - as seen. Now each row padded with zeros to 4, 8, 2, 16 bytes; 5: none. */
+        /* 13:0x: st1ng's tool (release-2.0.0 tools/hud_c05.py) sends its segments with transmission type 0 or 4
+           ("tx 0|4"), never 1, and the plugin waits 20 ms after each. Ours went with tx 1 (tx 0 had been refused 0c 01
+           only for whole pictures above ~2 KB). So: the repo's exact way, by transmission type. */
+        /* 2026-12-02 14:06: RLE16 (NBT coding) shows the picture sharp, but black patches in lit cells 5/6 and in
+           the gear 3 (photo IMG_5191). Which: the data or something on screen over it? 1 the same picture again,
+           2 the content moved 40 px right (patches move with it = data; stay = something drawn over that spot),
+           3 the whole 250 x 116 solid red (patches show anything covering), 4 the picture in segments of 438 tx 4,
+           5 the picture tx 1 seg 200. All NBT RLE16, 250 wide. */
+        static const char *vn[5] = { "1 RLE16 same as before", "2 RLE16 content moved 40 px right",
+                                     "3 RLE16 all red 250x116", "4 RLE16 tx 4, seg 438", "5 RLE16 tx 1, seg 200" };
+        static const int vseg[5] = { 200, 200, 200, 438, 200 }, vlit[5] = { 0, 0, 0, 0, 0 }, vtga[5] = { 0, 0, 0, 0, 0 },
+                         vpad[5] = { 0, 0, 0, 0, 0 }, vtx[5] = { 0, 0, 0, 4, 1 }, vr16[5] = { 1, 1, 1, 1, 1 },
+                         vmode[5] = { 0, 1, 2, 0, 0 };
+        u16 h = (u16)env_num("SP_BMPREV", 0, 0, 0x40), other = h == 19 ? 20 : 19;
+        u32 each = env_num("SP_EACH", 10, 2, 60), w = 0, ht = 0, bytes = 0, t0, k;
+        int op;
+        struct hud_call c[1];
+        bmp_env();
+        g_hud_max = 0x40;
+        clear_hud();
+        if (!hud_measure(h, &w, &ht) || w < 60 || ht < 40 || w > BMP_MAX_W || ht > BMP_MAX_H) {
+            OUTF("REV surface %u has no usable size (%u x %u)\n", h, w, ht);
+            dsi_stop();
+            return 0;
+        }
+        tv_frame(&g_bmp, (int)env_num("SP_LIT", 6, 0, 10), '3', "SPORT"); /* Tuan Vu style, approved */
+        hud_remove_all(&c[0], other);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], other, 0);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 5, 0);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 6, 0);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], HUD_FRAME, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 16, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], h, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        g_bmp_fmt = BMPF_ABGR32;
+        g_bmp_rowsplit = 1;
+        g_bmp_flaginv = 0;
+        g_bmp_tgahdr = -1;
+        g_bmp_raw = 0;
+        g_bmp_geo = 0;
+        for (k = 0; k < 5 && !g_stop; k++) {
+            hud_remove_all(&c[0], h);
+            hud_send(&c[0], 1000, 0, 0);
+            g_bmp_seg = vseg[k];
+            g_bmp_litonly = vlit[k];
+            g_bmp_tga = vtga[k];
+            g_bmp_rowpad = vpad[k];
+            g_bmp_tx = (u32)vtx[k];
+            g_bmp_rle16 = vr16[k];
+            g_bmp_x = 0;
+            t0 = now_us();
+            if (vmode[k]) {
+                int yy, xx;
+                g_bmp2.w = g_bmp.w;
+                g_bmp2.h = g_bmp.h;
+                for (yy = 0; yy < g_bmp.h; yy++)
+                    for (xx = 0; xx < g_bmp.w; xx++)
+                        g_bmp2.px[yy * g_bmp.w + xx] = vmode[k] == 2 ? 0xFFFF2020u
+                                                       : xx >= 40 ? g_bmp.px[yy * g_bmp.w + xx - 40] : 0;
+                op = hud_bitmap_try(h, &g_bmp2, 3000, &bytes);
+            } else
+                op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
+            g_bmp_x = 0;
+            OUTF("REV picture %s: %u bytes in %u ms, %s %04x\n", vn[k], bytes, (now_us() - t0) / 1000u,
+                 op == HUD_OP_RESULTACK ? "accepted" : op == -1 ? "no answer" : "refused", op == HUD_OP_RESULTACK ? 0 : bmp_err());
+            t0 = now_us();
+            while (!g_stop && now_us() - t0 < each * 1000000u) {
+                g_alive_us = now_us();
+                usleep(50000);
+            }
+        }
+        hud_remove_all(&c[0], h);
+        hud_send(&c[0], 1000, 0, 0);
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
     if (env_num("SP_BMPCLEAN", 0, 0, 0x40)) { /* one picture at a time on an EMPTY surface: SP_BMPCLEAN=<h> */
         /* 2026-12-02: bmpsport and bmpvar never emptied 19 (clear_hud empties 5/6 only), so every photo after them
            showed all earlier pictures (and old polygons) stacked. Here, before each picture: RemoveAllItems on 19 and
@@ -2700,13 +3642,22 @@ static int run_sport(void)
            Now plain pictures that are easy to describe: full red, green, blue, white, then red top half only,
            then red left half only (the rest black). Fujitsu GDC 16 bpp (R[15:11] G[10:6] B[4:0], Jasmine manual table 3-13),
            big-endian, N+1 counts (TGA run length, as PutCP). */
-        static const u8 fm[6] = { BMPF_FJ555, BMPF_FJ555, BMPF_FJ555, BMPF_FJ555, BMPF_FJ555, BMPF_FJ555 };
+        /* 2026-12-02 (from the cluster's code): type 0x83 with width and height first (SP_BMPHDR=83010100), runs
+           ending at each row end. Pictures: red, green, blue, red left | blue right, white top | black bottom (all
+           0RRRRRGG GGGBBBBB big-endian), then red in the other 16-bit order (RRRRRGGG GG0BBBBB). */
+        /* 2026-12-02 later: the cluster's own icons (000025A8) are runs with bit 7 CLEAR (count+1, one pixel) and
+           literals with bit 7 SET, pixels ARGB1555 little-endian with bit 15 = opaque. Plain pictures use runs only. */
+        /* later: st1ng's coding (nbtevo-carplay-advanced 2.0 tools/hud_c05.py, found in the cluster firmware in emulation):
+           4-byte pixels A B G R, runs 0x80|n of one pixel (n = 2..127, not n+1), literals n (1..127), runs end at row ends,
+           the data padded to 8, segments of 200 bytes (SP_SEG=200), format 0x83 on the MINI. Picture 6: five bands red,
+           green, blue, white, orange (which byte order is right shows at once). */
+        static const u8 fm[6] = { BMPF_ABGR32, BMPF_ABGR32, BMPF_ABGR32, BMPF_ABGR32, BMPF_ABGR32, BMPF_ABGR32 };
         static const short desc[6] = { -1, -1, -1, -1, -1, -1 };
         static const u8 ttype[6] = { 10, 10, 10, 10, 10, 10 };
         static const u8 geo[6] = { 0, 0, 0, 0, 0, 0 };
-        static const u32 fill[6] = { 0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFFFFu, 0xFFFF0000u, 0xFFFF0000u };
-        static const char *nm[6] = { "all RED", "all GREEN", "all BLUE", "all WHITE", "RED top half only",
-                                     "RED left half only" };
+        static const u32 fill[6] = { 0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFF0000FFu, 0xFF000000u, 0xFFFFFFFFu };
+        static const char *nm[6] = { "1 all RED", "2 all GREEN", "3 all BLUE", "4 RED left, BLUE right",
+                                     "5 WHITE top, nothing bottom", "6 bands R G B W orange" };
         static const u32 L[4] = { 0xFFFF0000u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFFFFFFu };
         static const u32 R[4] = { 0xFF00FF00u, 0xFFFFFFFFu, 0xFF00FFFFu, 0xFFFF0000u };
         u16 h = (u16)env_num("SP_BMPCLEAN", 0, 0, 0x40), other = h == 19 ? 20 : h == 20 ? 19 : 0;
@@ -2753,16 +3704,29 @@ static int run_sport(void)
             hud_vis(&c[0], h, 1);
             hud_send(&c[0], 1000, 0, 0);
             g_bmp_fmt = fm[f];
-            g_bmp_tga = 1;
+            g_bmp_tga = 0;
             g_bmp_tgahdr = desc[f];
             g_bmp_tgatype = ttype[f];
             g_bmp_raw = ttype[f] == 2;
             g_bmp_geo = geo[f];
-            bmp_init(&g_bmp, (int)w, (int)ht, f < 4 ? fill[f] : 0);
-            if (f == 4)
-                bmp_rect(&g_bmp, 0, 0, (int)w, (int)(ht >> 1), fill[f]);
-            if (f == 5)
-                bmp_rect(&g_bmp, 0, 0, (int)(w >> 1), (int)ht, fill[f]);
+            g_bmp_rowsplit = 1;
+            g_bmp_flaginv = 0;
+            bmp_init(&g_bmp, (int)w, (int)ht, fill[f]);
+            if (f == 3)
+                bmp_rect(&g_bmp, 0, 0, (int)(w >> 1), (int)ht, 0xFFFF0000u);
+            if (f == 4) {
+                bmp_init(&g_bmp, (int)w, (int)ht, 0);
+                bmp_rect(&g_bmp, 0, 0, (int)w, (int)(ht >> 1), 0xFFFFFFFFu);
+            }
+            if (f == 5) {
+                static const u32 band[5] = { 0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFFFFu, 0xFFFFA000u };
+                int q;
+                int bw = 0;
+                while ((bw + 1) * 5 <= (int)w)
+                    bw++;
+                for (q = 0; q < 5; q++)
+                    bmp_rect(&g_bmp, q * bw, 0, q == 4 ? (int)w : (q + 1) * bw, (int)ht, band[q]);
+            }
             (void)L; (void)R; (void)b;
             op = hud_bitmap_try(h, &g_bmp, 3000, &bytes);
             OUTF("CLEAN picture %u (%s): %u bytes, %s %04x\n", k + 1, nm[f], bytes,
@@ -3485,6 +4449,8 @@ static int run_service(void)
         {
             char sp[200], sb[8];
             snprintf(sp, sizeof sp, "%s/sport-hud", g_dir);
+            if (read_small(sp, sb, sizeof sb) < 0 && !g_bufs_env)
+                bufs_set(0); /* the shift light stays on 5/6 */
             r = read_small(sp, sb, sizeof sb) >= 0 ? sp_session(&cfg, 0, (u8)white, c_day, c_night, &changes)
                                                    : svc_session(&cfg, (u8)white, c_day, c_night, &changes);
         }

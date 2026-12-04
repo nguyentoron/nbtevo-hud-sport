@@ -167,12 +167,16 @@ static int put(u8 *out, int cap, int at, u32 argb)
 }
 
 int g_bmp_tga;
+int g_bmp_rowsplit;
+int g_bmp_flaginv;
+int g_bmp_litonly;
+int g_bmp_rowpad; /* 2, 4 or 8: zeros after each row to a multiple of that many bytes (0: none) */ /* 1: literals only, no runs */ /* 1: bit 7 marks literals, clear marks runs (the 6WA's own icons, 000025A8) */
 int g_bmp_raw; /* 1: no packets, the pixels one after another (type 03 = uncompressed? 250 x 116 x 2 = 58000 fits
                   the 60000-byte stream the NBT declares for C05) */
 
 int bmp_rle32(const struct bmp *b, u8 *out, int cap)
 {
-    int total = b->w * b->h, i = 0, at = 0;
+    int total = b->w * b->h, i = 0, at = 0, col = 0;
     if (g_bmp_raw) {
         for (i = 0; i < total; i++)
             if ((at = put(out, cap, at, b->px[i])) < 0)
@@ -181,29 +185,50 @@ int bmp_rle32(const struct bmp *b, u8 *out, int cap)
     }
     while (i < total) {
         int run = 1, mx = g_bmp_tga ? 128 : 127;
+        if (g_bmp_rowsplit && b->w > 0) { /* no packet across a row end */
+            int left = b->w - col;
+            if (mx > left)
+                mx = left;
+        }
         while (i + run < total && run < mx && b->px[i + run] == b->px[i])
             run++;
-        if (run >= 2) {
+        if (run >= 2 && !g_bmp_litonly) {
             if (at + 1 > cap)
                 return -1;
-            out[at++] = (u8)(0x80 | (run - g_bmp_tga));
+            out[at++] = (u8)((g_bmp_flaginv ? 0 : 0x80) | (run - g_bmp_tga));
             if ((at = put(out, cap, at, b->px[i])) < 0)
                 return -1;
             i += run;
+            for (col += run; b->w > 0 && col >= b->w;)
+                col -= b->w;
+            if (g_bmp_rowpad > 1 && col == 0)
+                while (at & (g_bmp_rowpad - 1)) {
+                    if (at + 1 > cap)
+                        return -1;
+                    out[at++] = 0;
+                }
         } else { /* literals up to the next run of 2 */
             int lit = 0, j;
             while (i + lit < total && lit < mx &&
-                   !(i + lit + 1 < total && b->px[i + lit + 1] == b->px[i + lit]))
+                   (g_bmp_litonly || !(i + lit + 1 < total && b->px[i + lit + 1] == b->px[i + lit])))
                 lit++;
             if (!lit)
                 lit = 1;
             if (at + 1 > cap)
                 return -1;
-            out[at++] = (u8)(lit - g_bmp_tga);
+            out[at++] = (u8)((g_bmp_flaginv ? 0x80 : 0) | (lit - g_bmp_tga));
             for (j = 0; j < lit; j++)
                 if ((at = put(out, cap, at, b->px[i + j])) < 0)
                     return -1;
             i += lit;
+            for (col += lit; b->w > 0 && col >= b->w;)
+                col -= b->w;
+            if (g_bmp_rowpad > 1 && col == 0)
+                while (at & (g_bmp_rowpad - 1)) {
+                    if (at + 1 > cap)
+                        return -1;
+                    out[at++] = 0;
+                }
         }
     }
     do { /* zeros to a multiple of 8, at least one */
@@ -235,4 +260,105 @@ void bmp_test_card(struct bmp *b, int w, int h, int handle)
         bmp_digit(b, (int)tens, x, b->h - dh - t - 1, dw, dh, dh > 30 ? 4 : 2, 0xFFFF8A1F);
         bmp_digit(b, (int)ones, x + dw + 4, b->h - dh - t - 1, dw, dh, dh > 30 ? 4 : 2, 0xFFFF8A1F);
     }
+}
+
+/* NBT_RLE16 exactly as the NBT EVO's own navigation does it for Continental clusters (NavigationFully N18092I,
+   CRLE16Compressor, created for "NBT_RLE16"; read from the ARM code 0x8a1238 / 0x8a1b80 / 0x8a1d9c / 0x8a1350):
+   1. each pixel to 16 bits: bit 15 = (alpha == 255), then 5 bits each of R G B ("gv_argb1555_rle");
+      each row padded with copies of its last pixel to a stride of w*2 bytes rounded up to 8 (0x8a2a90);
+   2. that buffer (little-endian halfwords) byte-swapped in 32-bit words;
+   3. run-length over its halfwords, rows not split: [0x80 | (n-1)][lo][hi] = run of n = 2..128,
+      [n-1][n x lo hi] = n = 1..128 literals, a literal stopping before two equal halfwords;
+   4. zeros to a multiple of 4 bytes, then the whole stream byte-swapped in 32-bit words. */
+static u16 s_h16[(BMP_MAX_W + 3) * BMP_MAX_H + 4];
+
+int bmp_rle16nbt(const struct bmp *b, u8 *out, int cap)
+{
+    int sw = (b->w + 3) & ~3, n = 0, i, at = 0, x, y;
+    const u32 *row = b->px;
+    for (y = 0; y < b->h; y++, row += b->w) {
+        u16 v = 0;
+        for (x = 0; x < sw; x++) {
+            if (x < b->w) {
+                u32 p = row[x];
+                v = (u16)(((p >> 24) == 0xFF ? 0x8000u : 0) | ((p >> 19) & 0x1F) << 10 | ((p >> 11) & 0x1F) << 5 |
+                          ((p >> 3) & 0x1F));
+            }
+            s_h16[n++] = v;
+        }
+    }
+    /* 32-bit byte swap of the little-endian buffer, read back as little-endian halfwords:
+       halfword 2k = bswap16(pixel 2k+1), halfword 2k+1 = bswap16(pixel 2k) */
+    for (i = 0; i + 1 < n; i += 2) {
+        u16 a = s_h16[i], c = s_h16[i + 1];
+        s_h16[i] = (u16)(c >> 8 | c << 8);
+        s_h16[i + 1] = (u16)(a >> 8 | a << 8);
+    }
+    for (i = 0; i < n;) {
+        u16 v = s_h16[i];
+        int k = 1;
+        while (k < 128 && i + k < n && s_h16[i + k] == v)
+            k++;
+        if (k > 1) {
+            if (at + 3 > cap)
+                return -1;
+            out[at++] = (u8)(0x80 | (k - 1));
+            out[at++] = (u8)v;
+            out[at++] = (u8)(v >> 8);
+        } else {
+            int j;
+            while (k < 128 && i + k < n) {
+                if (i + k < n - 1 && s_h16[i + k] == s_h16[i + k + 1])
+                    break;
+                k++;
+            }
+            if (at + 1 + 2 * k > cap)
+                return -1;
+            out[at++] = (u8)(k - 1);
+            for (j = 0; j < k; j++) {
+                out[at++] = (u8)s_h16[i + j];
+                out[at++] = (u8)(s_h16[i + j] >> 8);
+            }
+        }
+        i += k;
+    }
+    while (at & 3) {
+        if (at >= cap)
+            return -1;
+        out[at++] = 0;
+    }
+    for (i = 0; i < at; i += 4) {
+        u8 t = out[i];
+        out[i] = out[i + 3];
+        out[i + 3] = t;
+        t = out[i + 1];
+        out[i + 1] = out[i + 2];
+        out[i + 2] = t;
+    }
+    return at;
+}
+
+/* the smallest box (x a multiple of 4) around the non-transparent pixels of src, copied into dst; 0 when empty */
+int bmp_crop(const struct bmp *src, struct bmp *dst, int *bx, int *by)
+{
+    int x, y, x0 = src->w, y0 = src->h, x1 = -1, y1 = -1;
+    for (y = 0; y < src->h; y++)
+        for (x = 0; x < src->w; x++)
+            if (src->px[y * src->w + x] >> 24) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+    if (x1 < 0)
+        return 0;
+    x0 &= ~3;
+    dst->w = x1 + 1 - x0;
+    dst->h = y1 + 1 - y0;
+    for (y = 0; y < dst->h; y++)
+        for (x = 0; x < dst->w; x++)
+            dst->px[y * dst->w + x] = src->px[(y + y0) * src->w + x + x0];
+    *bx = x0;
+    *by = y0;
+    return 1;
 }

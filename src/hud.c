@@ -60,6 +60,21 @@ void hud_rect(struct hud_call *c, u16 h, u16 item, int x0, int y0, int x1, int y
     c->n = 22;
 }
 
+void hud_poly(struct hud_call *c, u16 h, u16 item, const int *xy, int n)
+{
+    int i;
+    if (n > 22)
+        n = 22;
+    c->fkt = HUD_ADD_POLYGON;
+    be16(c->p, h);
+    be16(c->p + 2, item);
+    c->p[4] = 3; /* filled */
+    c->p[5] = (u8)n;
+    for (i = 0; i < 2 * n; i++)
+        be16(c->p + 6 + 2 * i, xy[i] & 0xffff);
+    c->n = (u8)(6 + 4 * n);
+}
+
 void hud_text_empty(struct hud_call *c, u16 h)
 {
     c->fkt = HUD_SET_TEXT;
@@ -125,8 +140,8 @@ int hud_call_ok(const struct hud_call *c)
         return c->n == 3 && h >= HUD_BUF_A;
     case HUD_ADD_POLYGON: /* filled polygons of 3..10 points (the sport HUD; the shift light uses 4 and 8) */
         return h >= HUD_BUF_A && c->p[4] == 3 && c->p[5] >= 3 && c->p[5] <= 10 && c->n == 6 + 4 * c->p[5];
-    case HUD_REMOVE_ALL:
-        return c->n == 2 && h >= HUD_BUF_A;
+    case HUD_REMOVE_ALL: /* also 5/6 while drawing on the big surfaces 19/20 (emptied there, the black Pi) */
+        return c->n == 2 && (h >= HUD_BUF_A || h == 5 || h == 6);
     }
     return 0;
 }

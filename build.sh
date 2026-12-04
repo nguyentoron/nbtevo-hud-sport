@@ -20,7 +20,7 @@ bad=0
 
 # the worker (SL_MODE=service from the plugin, or SL_MODE=sport / clear / trace by hand)
 OBJS=()
-for s in qnx dsi hud logic stages gate util sporthud bitmap shiftlight; do
+for s in qnx dsi hud logic stages gate util sporthud bitmap tvhud mhud shiftlight; do
   clang "${CF[@]}" -c src/$s.c -o out/$s.o
   OBJS+=(out/$s.o)
 done

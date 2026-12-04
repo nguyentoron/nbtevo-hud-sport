@@ -1,6 +1,6 @@
 @echo off
 rem Runs sport.sh on the head unit:  run.bat demo | live | text 3 | clear | status | savelog | install | uninstall | ...
-rem Double-click helpers: demo.bat, live.bat, clear.bat, status.bat, savelog.bat. Password: ts&SK412
+rem Double-click helpers: demo.bat, live.bat, clear.bat, status.bat, savelog.bat. Root password: type it when asked
 rem Ctrl-C (or Enter) ends a demo / live run and clears the HUD.
 rem Fixed values / layout: set GEAR=3, set MODE=4, set BOX=4,0,126,77, set SOFT=40, set HARD=80 (then run.bat ...).
 setlocal
@@ -17,7 +17,7 @@ if defined LAYOUT set E=%E% LAYOUT=%LAYOUT%
 if defined WHITE set E=%E% WHITE=%WHITE%
 set ARGS=%*
 if "%ARGS%"=="" set ARGS=help
-echo sport.sh %ARGS%  on %HU%   (password: ts^&SK412)
+echo sport.sh %ARGS%  on %HU%
 echo.
 ssh -t %SSHO% %HU% "case $(uname -n) in hu-jacinto*) on -f hu-omap /bin/ksh /var/opt/hudsport/sport.sh %E% %ARGS% ;; *) /bin/ksh /var/opt/hudsport/sport.sh %E% %ARGS% ;; esac"
 echo.

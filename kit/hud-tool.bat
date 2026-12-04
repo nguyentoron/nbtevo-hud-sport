@@ -1,5 +1,5 @@
 @echo off
-rem HUD TOOL: shows every zone of the HUD so you can see where each one is. Password: ts&SK412
+rem HUD TOOL: shows every zone of the HUD so you can see where each one is. Root password: type it when asked
 rem Results are added to hud-tool-result.txt in this folder.
 setlocal
 if "%HU%"=="" set HU=root@169.254.199.99
@@ -8,7 +8,7 @@ set OUT=%~dp0hud-tool-result.txt
 :menu
 cls
 echo ============================================================
-echo   HUD TOOL: CHECK THE HUD / CLUSTER SURFACES  (password: ts^&SK412)
+echo   HUD TOOL: CHECK THE HUD / CLUSTER SURFACES
 echo ============================================================
 echo   1. Measure the size of every surface (draws nothing, ~15 s)
 echo   2. Show 9 picture surfaces IN TURN: 16,19,20 (250x116), 5, 9, 13, 22, 23, 12 - 8 s each

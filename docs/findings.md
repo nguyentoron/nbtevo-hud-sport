@@ -428,3 +428,110 @@ Open questions for the car:
 - Whether the HUD and tunnel calls slow each other down.
 - Palette indexes for orange/red.
 - Redline — confirm with the owner.
+
+## F80 6WA cluster firmware (PSdZData, 2026-12-02)
+
+SVT: KOMBI SWFL 000025A5 002.117.045 (348 KB, entropy 7.88: compressed/encrypted, unknown scheme - not zlib,
+lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file offset 0 = 0x423EFB40),
+000025A8 (resources, texts), FLSL 000025AA (names C6_BMW_L7_JADE.img, APIX links FE/HUD).
+- HUDTerminal function table at 0x424549?? (file 0x64FFC): 200..247, 300, C01..C09.
+- ImageAddBitmap: 0x42432C1C copies FBlock 82/52 C05 payloads (len-10 to 0x4364B8C0, 10-byte header kept);
+  0x42432374 parses: handle u16 (only 0x13/0x14 = 19/20 take pictures), X u16, Y u16, type, segment (1..),
+  segments in all, one unused byte. Type 0x83 with segment 1: data starts with width u16 BE, height u16 BE
+  (stored in the picture); other types keep the old size. Data appended (max 0x21174 bytes), drawn when
+  segment >= total. No GDC registers in this program: the pixels are drawn by the Jade's own firmware (probably
+  the compressed 000025A5), so the pixel / run-length format is NOT in 000025A6.
+- Car, type 83 + 250x116 + N+1 runs ending at row ends, RGB555 BE: all GREEN showed green with white and black,
+  all RED showed white top / red bottom with a jagged edge: still wrong.
+- Correction: 000025A6 IS the Jade's program (ARM926, Thumb): it builds Fujitsu GDC display lists itself
+  (SetRegister words 0xF1nnRRRR at 0x424F3000..0x42508000). So the picture drawing code is in 000025A6 too;
+  not found yet. The bootloader 000025A4 is Fujitsu FR (big-endian, RET 0x9720): another MCU.
+- 000025A8 resources: a directory at offset 4, 13 u32 per image: width, height, stride (px), colour raw size
+  (stride*h*2), colour packed size, colour offset, ?, alpha raw size (stride*h), alpha packed size, alpha offset,
+  ?, 0, 1. The cluster's own icons are packed; the packing is not plain PackBits / N+1 RLE (no variant gave the
+  raw size). Decoding these = the cluster's own picture format: next step.
+- 000025A8 directory fields (13 u32): w, h, stride, colour raw bytes (stride*h*2), packed bytes, ?, packed
+  offset (the block at field 6 is exactly "packed bytes" long), alpha raw, alpha packed, alpha offset, ?, 0, 1.
+  Image 40 (177x31, no alpha) packed block starts like RLE with 16-bit ARGB1555 LITTLE-endian pixels (bit 15 set =
+  opaque: a clean grey ramp 8421, 98c6, a108 ... ce73): 11 00 80 = run of 18 x 8000; 91 + 18 pixels = literal;
+  01 74 ce = run 2; 81 + 2 px; 17 94 d2 = run 24 x d294; then "81 74 ce 73 ce 73 ce 53 ca ..." breaks the simple
+  (c&0x7f)+1 rule (the literal goes on longer). Unsolved: no simple variant decodes whole blocks to w*h or
+  stride*h pixels (tools: docs/rle_try.py, rle2/rle3 in the session). Note the pixel order (LE, bit 15 = opaque)
+  differs from what was sent to the car (BE, bit 15 = 0): every picture sent so far was transparent/garbled.
+- Correction (later the same day): directory field 5 (not 6) is the packed colour offset: field-5 blocks of
+  "packed bytes" never overlap; field 6 is something else (the grey ramp seen there belongs to another block, so
+  its token boundaries were guessed). Field-5 blocks still decode with no simple RLE / bit-6-skip variant to
+  w*h or stride*h (tools g2.py, rle2.py, rle3.py, smooth.py, rend.py in /home/claude/kfw). Tiny images
+  (127x2, 41x2) show long repeating "00 81 ff 81" runs past their own packed size: blocks may be shared, or
+  this is an LZ-style format. The pixel decoder is not found in 000025A6 (maybe GDC hardware or 000025A5).
+- 2026-12-02 noon: st1ng's coding (nbtevo-carplay-advanced release-2.0.0 tools/hud_c05.py: 4-byte A B G R pixels, runs
+  0x80|n / literals n, rows never crossed, segments <= 438) gives the RIGHT COLOURS on the F80 6WA over the whole
+  250 x 116, but streaked; segment sizes 100/200/438/one call and n vs n+1 all streak alike, a white picture is clean.
+  Theory: the Jade reads each row from an aligned word; rows are 10..40 bytes, so most start unaligned. Test ready:
+  SP_BMPREV variants pad each row to 4 / 8 / 2 / 16 bytes (zeros), 5 = none (thu-vong-tua-anh.bat).
+- 2026-12-02 evening, NBT firmware (PSdZData N18092I, swfl_0000271a -> NavigationFully / NavNBTEvoController), read
+  from the ARM code, no guesses: the NBT's navigation picks the compressor by name: "NBT_RLE32" -> the Bosch coder,
+  "NBT_RLE16" -> CRLE16Compressor (0x8a1a7c). NavNBTEvoController logs "NBT_RLE16 (Conti)" and "RLE_2 (Jade/Conti/L7)"
+  for config 1, and with the same config sets BitmapType 0x83 (0x81 otherwise) - the 6WA is a Jade (C6_BMW_L7_JADE).
+  st1ng's coding is the Bosch RLE32: that is why the 6WA showed it streaked. CRLE16 (0x8a1df4 -> 0x8a2a90, 0x8a1238,
+  0x8a1b80, 0x8a1d9c, 0x8a1350):
+  1. 16-bit pixels: bit 15 = (alpha == 255), R5 G5 B5 ("gv_argb1555_rle"); rows padded to stride = w*2 rounded up to
+     8 bytes with copies of the row's last pixel;
+  2. the little-endian buffer byte-swapped in 32-bit words, then read as little-endian halfwords;
+  3. over all stride*h halfwords (rows not split): run [0x80|(n-1)][lo][hi], n = 2..128; literal [n-1][n x lo hi],
+     n = 1..128, a literal stops before two equal halfwords;
+  4. zeros to a multiple of 4, then the whole stream byte-swapped in 32-bit words.
+  src/bitmap.c bmp_rle16nbt; checked byte for byte against a Python model of the ARM code and decoded back to the
+  picture. SP_BMPREV now sends variants 1-4 in RLE16 (tx 0/4/0/1, seg 200/200/438/200) and 5 the old RLE32.
+- Same evening, KOMBI 000025A8 checked against it: with field 6 as the packed offset, 395 of the cluster's 477 own
+  icons decode BYTE-EXACTLY (stride*h pixels, ending in the last word) with the NBT_RLE16 rules above (both 32-bit
+  swaps, 0x80|(n-1) runs, n-1 literals, ARGB1555 with R in bits 14..10): the night-vision deer/person come out
+  orange/red. The other 82 parse to the end too but overshoot (other padding). So the 6WA's own picture format IS
+  NBT_RLE16. Row stride differs: NBT 4 px (250 -> 252), the icons 16 px; SP_BMPREV variants 2..4 send 240 wide
+  (x 5), where both agree. 000025A5 (348 KB, entropy 7.88) stays unreadable; 000025A6 has no software RLE loop.
+  Follow-up: of the 82, 75 end in one last run of 0xCDCD (MSVC "uninitialised heap" fill: BMW's PC converter read
+  past its buffer) that only crosses the end, so the pictures are exact: 470 of 475 16-bit icons decode fully, 5 miss
+  their last 2..14 pixels; the 2 icons with raw = stride*h are 8-bit (same packets, 1-byte pixels) and decode too.
+- 14:5x, KOMBI 000025A6 HUDTerminal function table (file 0x64FFC): 200 201 203 204 205 20E 210 211 215 218 219 21B
+  21C 21D 21E 21F 220 226 227 229 22B 247 300 C01..C09; length checks: 201:5 203:2 204:3 20E:4 211:7 215:10 21C:3
+  21E:19 226:4 227:7 229:18 22B:7. The dispatcher (0x42431B82) queues render commands (0x42432888 jump table).
+  0x227 on handles 0x15/0x16 (21/22): value u32 at bytes 2..5, fill = value x height / max ([obj+0x20]) -> redraw;
+  0x229 stores max (bytes 8..11) at [obj+0x20]. A native bar the cluster redraws from a 7-byte call (objects
+  0x4369c754 / 0x4369c77c); which bar it is on screen is not known yet (SP_BARPROBE). M View itself is drawn by the
+  cluster from its own rev signal: nothing to feed it.
+- 2026-12-04 simulation (sim/sim_dsi.c SIM_BMP=f80: the 6WA's C05 parser + NBT_RLE16 decoder, segment time SIM_SEGMS,
+  19/20 layered, SIM_PULL rev profile; the real worker): delay of the band behind the engine, rising through 6000 /
+  after a shift: old (1 layer, 20 ms pause) ~400-530 ms; 1 layer no pause ~270 ms; 2 layers ~230 ms; 2 layers +
+  look-ahead (up only, 200 ms max) ~165 / 235 ms; 2 layers at 25 ms a segment ~270 / 400 ms. The floor is the rev
+  signal itself: CD0 comes every ~100 ms (~80 ms old on average) - only the look-ahead gets under it.
+- 2026-12-04, the car felt laggy: every picture went over the MOST control channel (~4 KB = ~10 segments, each
+  answered ~100 ms later). Now: the 6WA places a picture at the header's X, Y (parser 0x42432374 -> 0x4242a222 /
+  0x4242a26c), so the band layer (20) is only the lit band's box, inside only, no smoothing: 0.3-0.7 KB = 1-2
+  segments; the static layer (19) cropped too and sent only on a gear / mode change; at most one band picture per
+  CD0 reading. Simulation (SIM_ANSMS=100): delay ~130 ms (rising: ~0 with the look-ahead; after a shift ~230 ms),
+  bus load ~6x less than the one-picture version.
+- 2026-12-04 simulation checks before the car (service mode, the app's own path; sim/sim_dsi.c f80 model, 19/20 in
+  either order, answers after 100 ms, scripts with stop / nav / gone): no pixel outside the design in any frame; the
+  band within 18 px of the ideal; same picture whichever layer lies on top (stripes moved to the band layer, the
+  static outline never under it); the pictures leave the HUD when the BMW navigation or another client draws (they
+  had stayed before); tyre screen at a 5 s stop and back; surfaces gone and back; 3 min run, 0 refusals.
+  Only the ~0.25 s switch to and from the tyre screen shows the band without its stripes.
+- 2026-12-04 09:29-09:31 on the car: two pictures (19 + 20) are fine with the engine off and break up into pieces
+  once the revs move (the cluster redraws the HUD often then): back to ONE picture on 19. A picture smaller than
+  the surface, placed at X, Y, IS shown right (engine-off photo). Now one picture: static part smooth + lit band
+  crisp, cut to its box (~2.9-3.7 KB), one per rev reading; simulation (sim models the two-picture breakage):
+  rising ~130 ms behind with the look-ahead, ~300 ms after a shift, ~180 ms a picture.
+- 2026-12-04 14:38 the car, engine running (thu-toc-do v6 A): revs 49-50 per 5 s (10 a second); a ~4.1 KB picture
+  acknowledged in ~38 ms (110 ms with the engine off); 83 pictures in 30 s. The next run then found surface 19
+  without a size (ImageGetSize unanswered) for ~30 s: the cluster was still drawing the pictures it had acknowledged.
+  That is the lag the driver saw (gear 2 on the HUD in 6th). Now each picture is followed by ImageGetSize and the
+  next waits for its answer (SP_SYNC); the simulation (SIM_DRAWMS=350) shows the lag bounded (~0.8 s) instead of
+  growing (2+ s). The real drawing time per picture is logged ("drawn ... ms").
+- 2026-12-04 14:44 car (thu-toc-do v7): with the ImageGetSize barrier the cluster drew each bitmap in 715 ms avg (748
+  max) cropped (~4.1 KB) and 747 ms (813 max) whole (~4.4 KB), 0 unconfirmed: no backlog any more, but a bitmap
+  band can move only ~1.3 times a second, whatever its size. Next (built, not yet on the car): the band as ONE
+  filled polygon on 20 (mh_band_poly: a convex slant cut where the revs end, + the flat bar; <= 8 points) over the
+  static picture on 19 (sport-band "p" / SP_BANDPOLY=1): rising = one AddPolygon, falling / shift colour =
+  RemoveAll + fill + AddPolygon; ImageGetSize on 20 every ~2 s logs the cluster's drawing time. Simulation (sim
+  draws polygons at once): ~180 ms behind the engine, the shape matches the band outline. Test: thu-vong-tua-nhanh.bat
+  (A polygon band 40 s, B SP_BARPROBE 0x227 bar on 21/22).

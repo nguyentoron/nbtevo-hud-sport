@@ -31,7 +31,7 @@ for %%F in (files\sport.sh files\hudsport-worker.so files\libShiftLight.so files
 copy /b /y !PARTS! bundle.bin > nul
 echo bundle %OFF% bytes >> %LOG%
 echo.
-echo [1/2] Uploading (%OFF% bytes). Password: ts^&SK412
+echo [1/2] Uploading (%OFF% bytes). Type the root password when asked.
 ssh %SSHO% %HU% "%PICK% $O /bin/ksh -c 'mkdir -p /var/opt/hudsport; cat > /var/opt/hudsport/bundle.bin'" < bundle.bin
 if errorlevel 1 (
   echo upload FAILED >> %LOG%
@@ -40,7 +40,7 @@ if errorlevel 1 (
 )
 echo upload ok >> %LOG%
 echo.
-echo [2/2] Unpacking on the head unit. Password again: ts^&SK412
+echo [2/2] Unpacking on the head unit. Type the root password again.
 ssh %SSHO% %HU% "%PICK% $O /bin/ksh -c '!CMD! && rm -f bundle.bin && echo UNPACK-OK; ls -l /var/opt/hudsport'" > "%~dp0install-remote.txt"
 type "%~dp0install-remote.txt"
 type "%~dp0install-remote.txt" >> %LOG%
