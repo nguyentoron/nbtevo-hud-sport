@@ -1889,7 +1889,7 @@ struct sp_cfg {
     int text_full; /* sport-text f (default): gear + mode on 2, rpm on 3, the picture only a low rev bar */
     int large;  /* sporthud.c's layout: 3 segments (default), 2 wide, 1 large, 0 classic */
     int tyre_mode;      /* the tyre screen: 0 off, 1 when stopped (default), 2 always (sport-tyres: off|stop|always) */
-    int gear_est;       /* the gear from rpm / speed when the car sends no gear at all (sport-gear-est 0|1, SP_GEAR_EST; 1) */
+    int gear_est;       /* the gear from rpm / speed when the car sends no gear at all (sport-gear-est 0|1, SP_GEAR_EST; 0) */
     int tyre_div, tyre_warn; /* pressure: raw / tyre_div x 100 = bar x 100 (sport-tyre-scale "1 190": div, warn) */
     int w_day, w_night; /* the palette index of "white" by day / at night (sport-white "6 6"); -1: SL_WHITE */
 };
@@ -1930,12 +1930,12 @@ static void sp_read_cfg(struct sp_cfg *k)
     q = getenv("SP_TYRES");
     if (q && *q)
         k->tyre_mode = q[0] == 'o' && q[1] == 'f' ? 0 : q[0] == 'a' ? 2 : 1;
-    k->gear_est = 1;
+    k->gear_est = 0; /* no estimated gear unless asked for (sport-gear-est 1): the car's driving.gear only */
     snprintf(p, sizeof p, "%s/sport-gear-est", g_dir);
     if (read_small(p, b, sizeof b) > 0)
         k->gear_est = b[0] != '0';
     if (getenv("SP_GEAR_EST"))
-        k->gear_est = (int)env_num("SP_GEAR_EST", 1, 0, 1);
+        k->gear_est = (int)env_num("SP_GEAR_EST", 0, 0, 1);
     g_rpm_stale_us = env_num("SP_RPM_STALE_MS", 500, 150, 3000) * 1000u;
     mh_tyre_unit = MH_BAR; /* sport-tyre-unit: bar | psi | kpa (SP_TYRE_UNIT) */
     snprintf(p, sizeof p, "%s/sport-tyre-unit", g_dir);
@@ -2320,6 +2320,9 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
         sh_night = (int)env_num("SP_SHIFTCOLN", 4, 0, 255);
     u32 band_n = 0, band_add = 0, band_redraw = 0, band_ms_sum = 0, band_ms_max = 0, band_bad = 0, t_bmeas = 0,
         bdraw_sum = 0, bdraw_n = 0, bdraw_max = 0, bdraw_miss = 0, band_gap = env_num("SP_BANDGAP", 5, 0, 50) * 1000u;
+    u32 t_carf = 0, car_us = env_num("SP_CARMS", 50, 20, 250) * 1000u, tr_seen_p = 1, tr_seen_t = 0;
+    int l_gcode = -2, band_panel = 0, tseen = 0;
+    u32 gseen = 0;
 
     sp_read_cfg(&K);
     svc_read(cfg);
@@ -2379,9 +2382,14 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 two = (int)env_num("SP_BMP2L", 1, 0, 1);
             snprintf(pp, sizeof pp, "%s/sport-band", g_dir);
             if (read_small(pp, bb, sizeof bb) > 0)
-                poly = bb[0] == 'p';
+                poly = bb[0] == 'p' || bb[0] == 'P', band_panel = bb[0] == 'P';
             if (getenv("SP_BANDPOLY"))
                 poly = (int)env_num("SP_BANDPOLY", 1, 0, 1);
+            if (getenv("SP_BANDPANEL"))
+                band_panel = (int)env_num("SP_BANDPANEL", 1, 0, 1);
+            if (poly && band_panel) /* polygons may need panel 1 (the old polygon layout showed it): 'P' is a variant
+                                       to choose only once thu-da-giac shows which recipe displays polygons here */
+                fr = 1;
             if (poly)
                 two = 0;
         }
@@ -2462,7 +2470,24 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             mode_txt = sp_mode_text(&K, dm);
         } else {
             rpm = !g_bc_seq || us_since(g_bc_us, now) > g_rpm_stale_us ? 0 : g_bc_rpm; /* no CD0 for 0.5 s: no revs shown */
+            if (now - t_carf >= car_us) { /* only the plugin's car-data file (gear, mode), every 50 ms: the gear no
+                                             longer waits up to 250 ms for the full settings read (audit 2026-12-08b) */
+                char cb[200];
+                t_carf = now;
+                if (read_small(SLP_CAR, cb, sizeof cb) > 0)
+                    sl_car_parse(&cfg->car, cb);
+            }
             gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.gear_est ? K.nratios : 0, gear);
+            if (cfg->car.v[2] != l_gcode) { /* every gear code the car sends, as it comes: the F80 DCT mapping from a drive */
+                snprintf(b, sizeof b, "gear code %d -> %c (was %d; rpm %d, speed %d, mode %d)", cfg->car.v[2], gear ? gear : '-',
+                         l_gcode, g_bc_rpm, cfg->car.v[6], cfg->car.v[0]);
+                if (cfg->car.v[2] >= -1 && cfg->car.v[2] < 30 && !(gseen & (1u << (cfg->car.v[2] + 1)))) {
+                    gseen |= 1u << (cfg->car.v[2] + 1); /* each code once per run in events.log (kept on flash) */
+                    svc_event(b);
+                } else
+                    svc_log(b);
+                l_gcode = cfg->car.v[2];
+            }
             if (g_bc_seq != p_seq) { /* a new rev sample: its slope (rpm per second), smoothed */
                 u32 seq = g_bc_seq, us = g_bc_us;
                 int r = g_bc_rpm;
@@ -2520,6 +2545,21 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 t_tyre_ask = now;
                 dsi_send(g_veh, 0x05, 0x00, 0xC02, 1, 0, 0);
                 dsi_send(g_veh, 0x05, 0x00, 0xC09, 1, 0, 0);
+            }
+            tr_seen_t = 0;
+            for (j = 0; j < 4; j++) /* a checksum of the eight raw words: logged when it changes */
+                tr_seen_t = tr_seen_t * 31u + g_tyre_p[j] * 7u + g_tyre_t[j];
+            if ((g_tyre_p_us || g_tyre_t_us) && tr_seen_t != tr_seen_p) { /* the raw answers when they change (the TPMS
+                                                                           hunt: values while driving vs the iDrive screen) */
+                tr_seen_p = tr_seen_t;
+                snprintf(b, sizeof b, "tyres raw C02 %04x %04x %04x %04x, C09 %04x %04x %04x %04x (FL FR RL RR; speed %d)",
+                         g_tyre_p[0], g_tyre_p[1], g_tyre_p[2], g_tyre_p[3], g_tyre_t[0], g_tyre_t[1], g_tyre_t[2], g_tyre_t[3],
+                         cfg->car.v[6]);
+                if (!tseen && ((g_tyre_p[0] < 0xFFF0 && g_tyre_p_us) || (g_tyre_t[0] < 0xFFF0 && g_tyre_t_us))) {
+                    tseen = 1; /* the first real tyre reading of this run: kept in events.log */
+                    svc_event(b);
+                } else
+                    svc_log(b);
             }
             for (j = 0; j < 4; j++) {
                 u16 rp = g_tyre_p[j], rt = g_tyre_t[j];
@@ -3346,9 +3386,10 @@ static int run_sport(void)
             dsi_stop();
             return 1;
         }
-        OUTF("hudsport: RDC hunt: Get 05.00 C00..C3F (compare with My Vehicle -> Vehicle status -> Tyre Pressure Monitor)\n");
-        for (f = 0xC00; f <= 0xC3F && !g_stop; f++) {
-            if (f == 0xC31)
+        u32 hi = env_num("SP_RDC_HI", 0xC3F, 0xC00, 0xCFF);
+        OUTF("hudsport: RDC hunt: Get 05.00 C00..%03X (compare with My Vehicle -> Vehicle status -> Tyre Pressure Monitor)\n", hi);
+        for (f = 0xC00; f <= hi && !g_stop; f++) {
+            if (f == 0xC31 || f == 0xCD0)
                 continue;
             g_rdc_n = 0;
             SL_BARRIER();
@@ -3508,6 +3549,44 @@ static int run_sport(void)
             while (!g_stop && now_us() - t0 < each * 1000000u) {
                 g_alive_us = now_us();
                 usleep(100000);
+            }
+            { /* the real-device timing of this recipe: SP_BENCH rounds of RemoveAll + fill + one AddPolygon (a bar that
+                 grows, as the rev band would), each acknowledged, then ImageGetSize: when the cluster has DRAWN it.
+                 Nothing simulated: answers as they come from the cluster */
+                u32 nb = env_num("SP_BENCH", 15, 0, 60), r, ack[60], drw[60], miss = 0, bad = 0, na = 0, nd = 0, x, y;
+                for (r = 0; r < nb && !g_stop; r++) {
+                    u32 l0 = 0, l1 = 0, l2 = 0, ts = now_us();
+                    int d, o0, o1, o2;
+                    g_alive_us = ts;
+                    hud_remove_all(&c[0], h);
+                    o0 = hud_send(&c[0], 1000, 0, &l0);
+                    hud_fill(&c[0], h, (u8)env_num("SP_LITCOL", 6, 0, 255));
+                    o1 = hud_send(&c[0], 1000, 0, &l1);
+                    if (h == 6)
+                        hud_rect(&c[0], h, 0, 10, 60, 20 + (int)(r * 6 % 100), 66);
+                    else
+                        hud_rect(&c[0], h, 0, 20, 80, 40 + (int)(r * 13 % 190), 88);
+                    o2 = hud_send(&c[0], 1000, 0, &l2);
+                    if (o0 != HUD_OP_RESULTACK || o1 != HUD_OP_RESULTACK || o2 != HUD_OP_RESULTACK)
+                        bad++;
+                    ack[na++] = (now_us() - ts) / 1000u;
+                    d = hud_drawn(h);
+                    if (d < 0)
+                        miss++;
+                    else
+                        drw[nd++] = (u32)d;
+                    (void)l0, (void)l1, (void)l2;
+                }
+                for (x = 0; x < na; x++) /* sort both (tiny arrays) */
+                    for (y = x + 1; y < na; y++)
+                        if (ack[y] < ack[x]) { u32 t2 = ack[x]; ack[x] = ack[y]; ack[y] = t2; }
+                for (x = 0; x < nd; x++)
+                    for (y = x + 1; y < nd; y++)
+                        if (drw[y] < drw[x]) { u32 t2 = drw[x]; drw[x] = drw[y]; drw[y] = t2; }
+                if (na)
+                    OUTF("POLY phase %d BENCH: %u rounds of 3 calls acknowledged in min %u / median %u / max %u ms; drawn "
+                         "(ImageGetSize) after min %u / median %u / max %u ms; %u refused, %u not drawn in time\n", k, na,
+                         ack[0], ack[na / 2], ack[na - 1], nd ? drw[0] : 0, nd ? drw[nd / 2] : 0, nd ? drw[nd - 1] : 0, bad, miss);
             }
         }
         clear_hud();

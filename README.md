@@ -39,6 +39,9 @@ suất lốp) lên HUD gốc bằng lệnh HUDTerminal của cụm đồng hồ 
 
 ### Kiểm tra lại toàn bộ ngày 08/12/2026
 
+Tiếp theo: [`docs/audit-2026-12-08b.md`](docs/audit-2026-12-08b.md) (thứ tự thử trên xe, đo thật, khóa bản nhanh).
+
+
 Xem [`docs/audit-2026-12-08.md`](docs/audit-2026-12-08.md): nguồn dữ liệu RPM, số và lốp, các thay đổi, bài test và
 cách thử trên xe. Tóm tắt:
 
@@ -67,7 +70,9 @@ repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên
 | `thu-da-giac.bat` | 7 phần, 1–7 vạch trắng: xem đa giác hiện ở lớp nào (phần 7 = đối chứng) |
 | `thu-ap-suat-lop.bat` | Chỉ đọc dữ liệu 05.00 C00..C3F, tìm áp suất lốp (chạy sau khi lái xe ≥ 2 phút) |
 | `thu-vong-tua-nhanh.bat` | Thử dải vòng tua đa giác (A) và thanh 0x227 (B) |
-| `cai-hud-nhanh.bat` | Cài bitmap + dải đa giác. **Chưa dùng được**: đa giác chưa hiện |
+| `cai-hud-nhanh.bat` | **Đang khóa**: chỉ mở khi đa giác đã được xác nhận hiện trên xe |
+| `do-hieu-nang.bat` | Chỉ đọc: CPU/RAM của HUD và iDrive khi HUD chạy và khi tắt |
+| `lay-log-so-lop.bat` | Chỉ đọc: lấy mã số từ hộp số và dữ liệu lốp thô sau khi lái xe |
 | `status.bat` | Xem trạng thái |
 
 `files/hudsport-worker-bitmap.so` và `files/bmptest.so` là cùng một bản build (mã băm trong `files/SHA256SUMS.txt`).

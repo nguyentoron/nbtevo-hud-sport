@@ -1,4 +1,12 @@
 @echo off
+rem KHOA: chua duoc dung. Chi mo khoa khi thu-da-giac.bat da chung minh tren xe rang da giac hien len HUD
+rem (xem docs/audit-2026-12-08b.md). Ban bitmap (cai-hud-bitmap.bat) la ban dung that.
+echo.
+echo   CAI-HUD-NHANH DANG BI KHOA: vong tua da giac CHUA duoc xac nhan tren xe.
+echo   Hay chay thu-da-giac.bat truoc va gui ket qua. Khong co gi duoc cai.
+echo.
+pause
+goto :eof
 setlocal
 if "%HU%"=="" set HU=root@169.254.199.99
 set SSHO=-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o MACs=hmac-sha1,hmac-md5,hmac-sha2-256,hmac-sha2-512 -o KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1 -o Ciphers=+aes128-cbc,aes256-cbc,3des-cbc

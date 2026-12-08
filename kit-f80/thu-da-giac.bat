@@ -15,11 +15,12 @@ if errorlevel 1 (
   goto :eof
 )
 echo.
-echo [2/2] Khoang 70 giay. Nhin HUD: phan 1 = 1 vach trang, phan 2 = 2 vach ... phan 7 = 7 vach.
+echo [2/2] Khoang 4 phut. Nhin HUD: phan 1 = 1 vach trang, phan 2 = 2 vach ... phan 7 = 7 vach.
+echo       Sau 8 giay moi phan co them phan DO TOC DO (1 vach chay dai ra ngan lai) - cu de chay.
 echo       QUAY VIDEO HUD tu dau den cuoi, hoac ghi lai phan nao THAY VACH TRANG.
 echo Go mat khau root lan nua.
 echo.>> "%OUT%"
-echo ===== %date% %time%  lenh: thu-da-giac v2 (7 phan) >> "%OUT%"
+echo ===== %date% %time%  lenh: thu-da-giac v3 (7 phan + do toc do) >> "%OUT%"
 ssh %SSHO% %HU% "%PICK% $O /bin/ksh -c 'P=/var/opt/hmi/data/ID5/Plugins/ShiftLight; rm -f $P/on; sleep 3; LD_LIBRARY_PATH=/opt/hmi/lib:/opt/hmi/otf:/boot/lib:/lib:/usr/lib:/opt/sys/lib:/opt/car/lib DSI_IP_ADDRESS=160.48.199.254 DSI_APS_PARTITION_NAME=interaction SL_MODE=sport SL_DIR=$P SP_POLYPROBE=1 SP_EACH=8 LD_PRELOAD=/var/opt/hudsport/bmptest.so /bin/cat < /dev/null; sleep 1; /bin/ksh /var/opt/hudsport/sport.sh on'" 2>&1 | powershell -NoProfile -Command "$input | Tee-Object -Append -FilePath '%OUT%'"
 echo.
 echo Xong. HUD dang cai da duoc bat lai. Ket qua trong hud-tool-result.txt
