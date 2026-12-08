@@ -535,3 +535,11 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
   RemoveAll + fill + AddPolygon; ImageGetSize on 20 every ~2 s logs the cluster's drawing time. Simulation (sim
   draws polygons at once): ~180 ms behind the engine, the shape matches the band outline. Test: thu-vong-tua-nhanh.bat
   (A polygon band 40 s, B SP_BARPROBE 0x227 bar on 21/22).
+- 2026-12-08 10:46 CAR (thu-da-giac v4, the driver answered at the HUD, no video): filled polygons SHOW only on 5/6
+  with panel 1 shown (phase 5). NOT seen: 20 over picture 19, 20 alone, 20 + panel 1, 19 after its picture, 20 via
+  SwitchVisibility 19->20, and SwitchVisibility + panel 1 + 16 (the "old recipe" control). Every call of every phase
+  was acknowledged (op d). Real timing, same in all phases: RemoveAll + fill + AddPolygon, each waited for, 797 ms
+  median (726-839) = ~265 ms per call; ImageGetSize after that 242 ms median (241-286). So 19/20 take bitmaps only;
+  the polygon band must live on 5/6 (126 x 77, the nav-arrow area). Next: thu-vung-56.bat (SP_P56): 5/6 without
+  panel 1, 5/6 next to the M picture (black patch?), a photo of a ruler on 19 + the 5/6 box, and pipelined /
+  waited / double-buffer timing on 6.

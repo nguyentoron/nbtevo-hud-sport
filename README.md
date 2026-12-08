@@ -67,7 +67,8 @@ repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên
 | `bo-hud-bitmap.bat` | Gỡ, trả lại bản cũ |
 | `thu-hud-bitmap.bat` | Chạy thử bitmap một lần, không cài |
 | `thu-toc-do.bat` | Đo thời gian cụm vẽ ảnh (log `drawn X ms`) |
-| `thu-da-giac.bat` | 7 phần, 1–7 vạch trắng: xem đa giác hiện ở lớp nào (phần 7 = đối chứng) |
+| `thu-da-giac.bat` | 7 phần, trả lời c/k. Kết quả 08/12: đa giác **chỉ hiện ở vùng 5/6** khi bật panel 1 |
+| `thu-vung-56.bat` | Vùng 5/6: cần panel 1 không, đặt cạnh hình M được không, ảnh vị trí, đo tốc độ |
 | `thu-ap-suat-lop.bat` | Chỉ đọc dữ liệu 05.00 C00..C3F, tìm áp suất lốp (chạy sau khi lái xe ≥ 2 phút) |
 | `thu-vong-tua-nhanh.bat` | Thử dải vòng tua đa giác (A) và thanh 0x227 (B) |
 | `cai-hud-nhanh.bat` | **Đang khóa**: chỉ mở khi đa giác đã được xác nhận hiện trên xe |

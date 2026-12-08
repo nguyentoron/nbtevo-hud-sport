@@ -3484,6 +3484,134 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
+    if (env_num("SP_P56", 0, 0, 1)) {
+        /* car 2026-12-08 10:4x (thu-da-giac v4, the driver's answers): polygons SHOW only on 5/6 with panel 1 shown
+           (phase 5); never on 19/20, whatever the visibility recipe; every call acknowledged ~265 ms, ImageGetSize
+           answered ~242 ms after. This run settles what the hybrid HUD needs, asking the driver (c/k + Enter):
+           A 5/6 bars with panel 1 OFF            does 5/6 need the panel?
+           B the M picture on 19 + panel 1 + bars on 6: bars seen? picture whole (no black patch)?
+           C a photo: a ruler picture on 19 (lines every 25 px, digits) + the 5/6 visible box outlined on 6
+           D speed on 6: one-call rises sent WITHOUT waiting (pipelined), then single calls each waited for, then
+             the 5/6 double buffer: SwitchVisibility each waited for; ImageGetSize after each set = drawn */
+        u32 bytes = 0, t0;
+        int i, op;
+        struct hud_call c[1];
+        g_hud_max = 0x40;
+        g_bmp_nowait = 1, g_bmp_gap = 0, g_bmp_rle16 = 1;
+        g_bmp_hdr[0] = 0x83, g_bmp_hdr[1] = 1, g_bmp_hdr[2] = 1, g_bmp_hdr[3] = 0;
+        g_bmp_seg = 438, g_bmp_tx = 0, g_bmp_tgahdr = -1, g_bmp_raw = 0, g_bmp_geo = 0, g_bmp_x = g_bmp_y = 0;
+        clear_hud();
+#define P56_SEND(...) do { __VA_ARGS__; op = hud_send(&c[0], 1000, 0, 0); (void)op; } while (0)
+#define P56_ASK(tag, text) do {                                                                       \
+            g_ans = 0; t0 = now_us();                                                                \
+            OUTF("\n>>> %s\n", text);                                                                \
+            while (!g_stop && !g_ans && now_us() - t0 < 180000000u) { g_alive_us = now_us(); usleep(100000); } \
+            OUTF("P56 %s ANSWER: %s\n", tag, g_ans == 'c' ? "YES (c)" : g_ans == 'k' ? "NO (k)" : "no answer"); \
+        } while (0)
+        /* the bars used in A and B: three white bars along the top of 6 (the stage-light look, seen 2026-11-18) */
+#define P56_BARS(h) do {                                                                             \
+            P56_SEND(hud_remove_all(&c[0], h)); P56_SEND(hud_line_width(&c[0], h, 0));               \
+            P56_SEND(hud_fill(&c[0], h, 6));                                                         \
+            for (i = 0; i < 3; i++) P56_SEND(hud_rect(&c[0], h, (u16)i, 21 + 26 * i, 0, 41 + 26 * i, 6)); \
+        } while (0)
+        /* A: 5/6, panel 1 off, 19/20 off */
+        P56_SEND(hud_vis(&c[0], HUD_FRAME, 0));
+        P56_SEND(hud_vis(&c[0], 19, 0));
+        P56_SEND(hud_vis(&c[0], 20, 0));
+        P56_BARS(6);
+        P56_SEND(hud_vis(&c[0], 6, 1));
+        P56_ASK("A", "A: tren HUD co thay 3 VACH TRANG ngan o phia tren khong?  c = co, k = khong  (Enter)");
+        /* B: the M picture on 19, panel 1 on, bars on 6 */
+        mh_part(&g_bmp, 0, '3', "SPORT", 1);
+        op = hud_bitmap_try(19, &g_bmp, 1000, &bytes);
+        OUTF("P56 B: picture on 19 %s (%u bytes)\n", op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes);
+        P56_SEND(hud_vis(&c[0], 19, 1));
+        P56_SEND(hud_vis(&c[0], 16, 1));
+        P56_SEND(hud_vis(&c[0], HUD_FRAME, 1));
+        P56_BARS(6);
+        P56_SEND(hud_vis(&c[0], 6, 1));
+        (void)hud_drawn(19);
+        P56_ASK("B1", "B: co thay 3 VACH TRANG khong?  c / k  (Enter)");
+        P56_ASK("B2", "B: hinh vong tua M (so 3, chu SPORT) co CON NGUYEN, KHONG bi mang den che khong?  c = nguyen ven, k = bi che  (Enter)");
+        /* C: a ruler on 19 and the visible box of 6 outlined */
+        bmp_init(&g_bmp, 250, 116, 0);
+        for (i = 0; i <= 250; i += 25) {
+            bmp_rect(&g_bmp, i == 250 ? 249 : i, 0, (i == 250 ? 249 : i) + 1, 116, i % 50 ? 0xFF606060u : 0xFFB0B0B0u);
+            if (i < 250 && i % 50 == 0)
+                bmp_digit(&g_bmp, i / 50, i + 3, 2, 7, 12, 2, 0xFFFFFFFFu); /* 0 1 2 3 4 = x 0 50 100 150 200 */
+        }
+        for (i = 0; i <= 116; i += 25) {
+            bmp_rect(&g_bmp, 0, i == 0 ? 0 : i - 1, 250, i == 0 ? 1 : i, i % 50 ? 0xFF606060u : 0xFFB0B0B0u);
+            if (i % 50 == 0 && i)
+                bmp_digit(&g_bmp, i / 50, 3, i + 3, 7, 12, 2, 0xFFFFE000u); /* yellow 1 2 = y 50 100 */
+        }
+        op = hud_bitmap_try(19, &g_bmp, 1000, &bytes);
+        OUTF("P56 C: ruler on 19 %s (%u bytes)\n", op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes);
+        P56_SEND(hud_remove_all(&c[0], 6));
+        P56_SEND(hud_line_width(&c[0], 6, 0));
+        P56_SEND(hud_fill(&c[0], 6, (u8)(g_night == 1 ? 4 : 8)));
+        P56_SEND(hud_rect(&c[0], 6, 0, 12, 0, 96, 3));   /* top edge of the visible part (x 12..96) */
+        P56_SEND(hud_rect(&c[0], 6, 1, 12, 0, 15, 64));  /* left edge */
+        P56_SEND(hud_rect(&c[0], 6, 2, 12, 61, 111, 64)); /* bottom edge (y 61..64) */
+        P56_SEND(hud_rect(&c[0], 6, 3, 50, 25, 60, 35)); /* a square at (50..60, 25..35) of 6 */
+        (void)hud_drawn(19);
+        P56_ASK("C", "C: CHUP 1 ANH HUD (luoi so trang/vang + khung CAM). Chup xong go c (Enter)");
+        /* D: speed on 6 (the picture stays; nothing for the driver to judge) */
+        P56_SEND(hud_remove_all(&c[0], 6));
+        P56_SEND(hud_fill(&c[0], 6, 6));
+        {
+            u32 ts = now_us(), sent, drawn, k2, a[12], na = 0, x, y;
+            int d;
+            for (i = 0; i < 20; i++) { /* 20 rises, one AddPolygon each, not waiting: a bar growing 4 px at a time */
+                hud_rect(&c[0], 6, (u16)(10 + i), 21, 10, 25 + 4 * i, 16);
+                hud_send(&c[0], 0, 0, 0);
+            }
+            sent = (now_us() - ts) / 1000u;
+            d = hud_drawn(6);
+            drawn = (now_us() - ts) / 1000u;
+            OUTF("P56 D1: 20 AddPolygon pipelined: all sent in %u ms, drawn (ImageGetSize) %u ms after the first%s\n", sent,
+                 drawn, d < 0 ? " (NOT answered)" : "");
+            for (k2 = 0; k2 < 10; k2++) { /* one rise at a time, each waited for, then drawn */
+                u32 l = 0, t1 = now_us();
+                g_alive_us = t1;
+                hud_rect(&c[0], 6, (u16)(40 + k2), 21, 20, 25 + 8 * (int)k2, 26);
+                op = hud_send(&c[0], 1000, 0, &l);
+                d = hud_drawn(6);
+                a[na++] = (now_us() - t1) / 1000u;
+                (void)op, (void)d, (void)l;
+            }
+            for (x = 0; x < na; x++)
+                for (y = x + 1; y < na; y++)
+                    if (a[y] < a[x]) { u32 t2 = a[x]; a[x] = a[y]; a[y] = t2; }
+            OUTF("P56 D2: one AddPolygon + ImageGetSize, waited: min %u / median %u / max %u ms (%u rounds)\n", a[0], a[na / 2],
+                 a[na - 1], na);
+            /* the double buffer: 5 and 6 each hold a bar; SwitchVisibility shows one, hides the other */
+            P56_SEND(hud_remove_all(&c[0], 5));
+            P56_SEND(hud_line_width(&c[0], 5, 0));
+            P56_SEND(hud_fill(&c[0], 5, 6));
+            P56_SEND(hud_rect(&c[0], 5, 0, 21, 30, 90, 36));
+            na = 0;
+            for (k2 = 0; k2 < 10; k2++) {
+                u32 t1 = now_us();
+                g_alive_us = t1;
+                hud_switch(&c[0], k2 & 1 ? 5 : 6, k2 & 1 ? 6 : 5);
+                op = hud_send(&c[0], 1000, 0, 0);
+                d = hud_drawn(k2 & 1 ? 6 : 5);
+                a[na++] = (now_us() - t1) / 1000u;
+            }
+            for (x = 0; x < na; x++)
+                for (y = x + 1; y < na; y++)
+                    if (a[y] < a[x]) { u32 t2 = a[x]; a[x] = a[y]; a[y] = t2; }
+            OUTF("P56 D3: SwitchVisibility 5<->6 + ImageGetSize, waited: min %u / median %u / max %u ms\n", a[0], a[na / 2],
+                 a[na - 1]);
+        }
+#undef P56_SEND
+#undef P56_ASK
+#undef P56_BARS
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
     if (env_num("SP_POLYPROBE", 0, 0, 1)) {
         /* car 2026-12-04 14:56: the polygon band on 20 was taken (every call answered, ~250 ms) but nothing showed.
            Which surface shows a filled polygon with the bitmap HUD? Five phases of SP_EACH s (8), phase k drawing k
