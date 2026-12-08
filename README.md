@@ -37,6 +37,22 @@ suất lốp) lên HUD gốc bằng lệnh HUDTerminal của cụm đồng hồ 
 - **Màn áp suất lốp (bitmap)**: đã làm và chạy trên giả lập. Giao diện mới nhất chưa được xác nhận lại trên xe.
 - **Biển báo từ CarPlay/VietMap lên HUD**: chưa làm, mới bàn khả năng (cần ghi log route guidance qua iAP2).
 
+### Kiểm tra lại toàn bộ ngày 08/12/2026
+
+Xem [`docs/audit-2026-12-08.md`](docs/audit-2026-12-08.md): nguồn dữ liệu RPM, số và lốp, các thay đổi, bài test và
+cách thử trên xe. Tóm tắt:
+
+- **RPM** lấy từ bản tin CD0 (~10 lần/giây, đã kiểm trên xe). Nếu quá 0,5 giây không có bản tin mới thì không vẽ
+  vòng tua (trước đây là 1 giây).
+- **Số** lấy từ `driving.gear` của iDrive. Mã lạ hiện "-" chứ không đoán. Chỉ đoán số khi hoàn toàn không có dữ liệu
+  xe (có thể tắt bằng `sport-gear-est 0`).
+- **Áp suất lốp: chưa có nguồn dữ liệu thật trên xe này.** C02/C09 trả FFFE (không có số), tên CDS báo lỗi 400. Màn
+  lốp không hiện khi không có số thật, giá trị cũ hơn 30 giây bị bỏ. Có thêm đơn vị bar/psi/kPa
+  (`sport-tyre-unit`). Thử bằng `thu-ap-suat-lop.bat` sau khi chạy xe.
+- **Đa giác:** `thu-da-giac.bat` nay có 7 phần. Phần 7 là đúng cách vẽ cũ đã từng hiện trên xe, dùng để đối chứng.
+- **Test mới:** `tests/test_f80.c` (2119 kiểm tra) và `sim/scenarios.py` (29 kiểm tra trên giả lập). Test đã tìm ra
+  một lỗi làm tròn trong hình đa giác, đã sửa.
+
 ## Cài đặt và thử (Windows, thư mục `kit-f80/`)
 
 Cần cáp ENET, SSH vào đầu NBT, Windows có `ssh`. Mỗi file .bat hỏi **mật khẩu root**, bạn tự gõ (không lưu trong
@@ -48,7 +64,8 @@ repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên
 | `bo-hud-bitmap.bat` | Gỡ, trả lại bản cũ |
 | `thu-hud-bitmap.bat` | Chạy thử bitmap một lần, không cài |
 | `thu-toc-do.bat` | Đo thời gian cụm vẽ ảnh (log `drawn X ms`) |
-| `thu-da-giac.bat` | 5 phần, 1–5 vạch trắng: xem đa giác hiện ở lớp nào |
+| `thu-da-giac.bat` | 7 phần, 1–7 vạch trắng: xem đa giác hiện ở lớp nào (phần 7 = đối chứng) |
+| `thu-ap-suat-lop.bat` | Chỉ đọc dữ liệu 05.00 C00..C3F, tìm áp suất lốp (chạy sau khi lái xe ≥ 2 phút) |
 | `thu-vong-tua-nhanh.bat` | Thử dải vòng tua đa giác (A) và thanh 0x227 (B) |
 | `cai-hud-nhanh.bat` | Cài bitmap + dải đa giác. **Chưa dùng được**: đa giác chưa hiện |
 | `status.bat` | Xem trạng thái |

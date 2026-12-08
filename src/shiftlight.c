@@ -367,6 +367,8 @@ static int g_no_answers;
 static u16 g_veh;
 static volatile u32 g_bc_seq, g_bc_us;
 static volatile int g_bc_rpm;
+/* revs older than this are not shown (SP_RPM_STALE_MS, default 500: five missed CD0 readings at ~10 a second) */
+static u32 g_rpm_stale_us = 500000u;
 static volatile int g_night = -1; /* -1 unknown, 0 day, 1 night */
 static volatile u32 g_night_seq;
 
@@ -1887,6 +1889,7 @@ struct sp_cfg {
     int text_full; /* sport-text f (default): gear + mode on 2, rpm on 3, the picture only a low rev bar */
     int large;  /* sporthud.c's layout: 3 segments (default), 2 wide, 1 large, 0 classic */
     int tyre_mode;      /* the tyre screen: 0 off, 1 when stopped (default), 2 always (sport-tyres: off|stop|always) */
+    int gear_est;       /* the gear from rpm / speed when the car sends no gear at all (sport-gear-est 0|1, SP_GEAR_EST; 1) */
     int tyre_div, tyre_warn; /* pressure: raw / tyre_div x 100 = bar x 100 (sport-tyre-scale "1 190": div, warn) */
     int w_day, w_night; /* the palette index of "white" by day / at night (sport-white "6 6"); -1: SL_WHITE */
 };
@@ -1927,6 +1930,22 @@ static void sp_read_cfg(struct sp_cfg *k)
     q = getenv("SP_TYRES");
     if (q && *q)
         k->tyre_mode = q[0] == 'o' && q[1] == 'f' ? 0 : q[0] == 'a' ? 2 : 1;
+    k->gear_est = 1;
+    snprintf(p, sizeof p, "%s/sport-gear-est", g_dir);
+    if (read_small(p, b, sizeof b) > 0)
+        k->gear_est = b[0] != '0';
+    if (getenv("SP_GEAR_EST"))
+        k->gear_est = (int)env_num("SP_GEAR_EST", 1, 0, 1);
+    g_rpm_stale_us = env_num("SP_RPM_STALE_MS", 500, 150, 3000) * 1000u;
+    mh_tyre_unit = MH_BAR; /* sport-tyre-unit: bar | psi | kpa (SP_TYRE_UNIT) */
+    snprintf(p, sizeof p, "%s/sport-tyre-unit", g_dir);
+    q = read_small(p, b, sizeof b) > 0 ? b : 0;
+    if (getenv("SP_TYRE_UNIT"))
+        q = getenv("SP_TYRE_UNIT");
+    if (q && (q[0] == 'p' || q[0] == 'P'))
+        mh_tyre_unit = MH_PSI;
+    else if (q && (q[0] == 'k' || q[0] == 'K'))
+        mh_tyre_unit = MH_KPA;
     snprintf(p, sizeof p, "%s/sport-tyre-scale", g_dir);
     if (read_small(p, b, sizeof b) > 0) {
         for (q = b, v = 0; *q >= '0' && *q <= '9' && v < 10000; q++)
@@ -2442,8 +2461,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             gear = dg;
             mode_txt = sp_mode_text(&K, dm);
         } else {
-            rpm = us_since(g_bc_us, now) > 1000000u ? 0 : g_bc_rpm;
-            gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.nratios, gear);
+            rpm = !g_bc_seq || us_since(g_bc_us, now) > g_rpm_stale_us ? 0 : g_bc_rpm; /* no CD0 for 0.5 s: no revs shown */
+            gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.gear_est ? K.nratios : 0, gear);
             if (g_bc_seq != p_seq) { /* a new rev sample: its slope (rpm per second), smoothed */
                 u32 seq = g_bc_seq, us = g_bc_us;
                 int r = g_bc_rpm;
@@ -2504,8 +2523,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             }
             for (j = 0; j < 4; j++) {
                 u16 rp = g_tyre_p[j], rt = g_tyre_t[j];
-                tp[j] = !g_tyre_p_us || rp >= 0xFFF0 ? -1 : (int)sl_udiv((u32)rp, (u32)K.tyre_div);
-                tt[j] = !g_tyre_t_us || rt >= 0xFFF0 ? -999 : (int)rt - 40;
+                tp[j] = !g_tyre_p_us || us_since(g_tyre_p_us, now) > 30000000u || rp >= 0xFFF0 ? -1 : (int)sl_udiv((u32)rp, (u32)K.tyre_div);
+                tt[j] = !g_tyre_t_us || us_since(g_tyre_t_us, now) > 30000000u || rt >= 0xFFF0 ? -999 : (int)rt - 40;
                 if (tp[j] > 500 || tp[j] < 20)
                     tp[j] = -1;
                 if (tt[j] > 150 || tt[j] < -40)
@@ -2745,9 +2764,10 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
         }
         if (log_s && now - t_log >= log_s * 1000000u) {
             t_log = now;
-            snprintf(b, sizeof b, "bitmap HUD: rpm %d (engine %d) gear %c mode %s; %u pictures (%u accepted), last %u bytes, sent %u ms "
-                     "avg; drawn %u ms avg %u max, %u not confirmed; revs %u per 5 s",
-                     rpm, g_bc_rpm, gear ? gear : '-', mode_txt, sends, oks, bytes, sends ? sl_udiv(ms_sum, sends) : 0,
+            snprintf(b, sizeof b, "bitmap HUD: rpm %d (engine %d, %u ms old) gear %c (car %d%s) mode %s; %u pictures (%u accepted), "
+                     "last %u bytes, sent %u ms avg; drawn %u ms avg %u max, %u not confirmed; revs %u per 5 s",
+                     rpm, g_bc_rpm, g_bc_seq ? us_since(g_bc_us, now) / 1000u : 0, gear ? gear : '-', cfg->car.v[2],
+                     cfg->car.v[2] == -1 && gear ? " estimated" : "", mode_txt, sends, oks, bytes, sends ? sl_udiv(ms_sum, sends) : 0,
                      sync_n ? sl_udiv(sync_sum, sync_n) : 0, sync_max, sync_miss, bc_rate);
             svc_log(b);
             if (poly) {
@@ -2985,8 +3005,8 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
             mode_v = dm;
             mode_txt = sp_mode_text(&K, dm);
         } else {
-            rpm = us_since(g_bc_us, now) > 1000000u ? 0 : g_bc_rpm;
-            gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.nratios, gear);
+            rpm = !g_bc_seq || us_since(g_bc_us, now) > g_rpm_stale_us ? 0 : g_bc_rpm; /* no CD0 for 0.5 s: no revs shown */
+            gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.gear_est ? K.nratios : 0, gear);
         }
         /* the tyres: asked every 5 s; the tyre screen while stopped (or always), the sport HUD again when moving */
         if (K.tyre_mode && g_veh && now - t_tyre_ask >= 5000000u) {
@@ -2998,8 +3018,8 @@ static int sp_session2(struct svc_cfg *cfg, int dev, u8 white, u32 c_day, u32 c_
             int tp[4], tt[4], j, any = 0, want, spd = demo ? 0 : cfg->car.v[6];
             for (j = 0; j < 4; j++) {
                 u16 rp = g_tyre_p[j], rt = g_tyre_t[j];
-                tp[j] = !g_tyre_p_us || rp >= 0xFFF0 ? -1 : (int)sl_udiv((u32)rp, (u32)K.tyre_div);
-                tt[j] = !g_tyre_t_us || rt >= 0xFFF0 ? -999 : (int)rt - 40;
+                tp[j] = !g_tyre_p_us || us_since(g_tyre_p_us, now) > 30000000u || rp >= 0xFFF0 ? -1 : (int)sl_udiv((u32)rp, (u32)K.tyre_div);
+                tt[j] = !g_tyre_t_us || us_since(g_tyre_t_us, now) > 30000000u || rt >= 0xFFF0 ? -999 : (int)rt - 40;
                 if (tp[j] > 500 || tp[j] < 20)
                     tp[j] = -1; /* not a pressure in bar x 100 */
                 if (tt[j] > 150 || tt[j] < -40)
@@ -3413,9 +3433,13 @@ static int run_sport(void)
            Which surface shows a filled polygon with the bitmap HUD? Five phases of SP_EACH s (8), phase k drawing k
            white bars (so a video tells them apart), 2 s empty between:
            1 bars on 20, the picture on 19   2 bars on 20, 19 hidden   3 as 1 with the panel (1) shown
-           4 bars on 19 OVER its picture      5 bars on 5/6 with the panel shown (the old layout's surfaces) */
-        static const char *pn[5] = { "20 over picture 19", "20 alone (19 hidden)", "20 + picture 19 + panel 1 shown",
-                                     "19 itself, after its picture", "5/6 with panel 1 shown" };
+           4 bars on 19 OVER its picture      5 bars on 5/6 with the panel shown (the old layout's surfaces)
+           6 bars on 20 shown by SwitchVisibility(19 -> 20)   7 as 6 with panel 1 and 16 shown: the exact recipe of
+           the polygon layout that WAS seen on this car (sp_session2) - the positive control (audit 2026-12-08) */
+        static const char *pn[7] = { "20 over picture 19", "20 alone (19 hidden)", "20 + picture 19 + panel 1 shown",
+                                     "19 itself, after its picture", "5/6 with panel 1 shown",
+                                     "20 via SwitchVisibility(19 -> 20), panel off",
+                                     "20 via SwitchVisibility(19 -> 20) + panel 1 + 16: the recipe the old polygon layout used" };
         u32 each = env_num("SP_EACH", 8, 2, 60), t0, bytes = 0;
         int k, i, op;
         struct hud_call c[1];
@@ -3431,8 +3455,8 @@ static int run_sport(void)
         g_bmp_geo = 0;
         g_bmp_x = g_bmp_y = 0;
         clear_hud();
-        for (k = 1; k <= 5 && !g_stop; k++) {
-            u16 h = k <= 3 ? 20 : k == 4 ? 19 : 6, j;
+        for (k = 1; k <= (int)env_num("SP_PHASES", 7, 1, 7) && !g_stop; k++) {
+            u16 h = k <= 3 || k >= 6 ? 20 : k == 4 ? 19 : 6, j;
             u16 all[6] = { 5, 6, 19, 20, 16, HUD_FRAME };
             for (j = 0; j < 6; j++) { /* everything off and empty */
                 if (all[j] != HUD_FRAME) {
@@ -3444,11 +3468,11 @@ static int run_sport(void)
             }
             usleep(2000000);
             OUTF("POLY phase %d (%d bars): %s\n", k, k, pn[k - 1]);
-            hud_vis(&c[0], HUD_FRAME, k == 3 || k == 5);
+            hud_vis(&c[0], HUD_FRAME, k == 3 || k == 5 || k == 7);
             hud_send(&c[0], 1000, 0, 0);
             hud_vis(&c[0], 16, 1);
             hud_send(&c[0], 1000, 0, 0);
-            if (k != 2 && k != 5) { /* the static picture on 19 */
+            if (k != 2 && k != 5 && k < 6) { /* the static picture on 19 */
                 mh_part(&g_bmp, 0, 'P', "TEST", 1);
                 op = hud_bitmap_try(19, &g_bmp, 1000, &bytes);
                 hud_vis(&c[0], 19, 1);
@@ -3466,12 +3490,16 @@ static int run_sport(void)
                 if (h == 6)
                     hud_rect(&c[0], h, (u16)i, 10 + 22 * i, 30, 26 + 22 * i, 40);
                 else
-                    hud_rect(&c[0], h, (u16)(100 + i), 70 + 30 * i, 40, 90 + 30 * i, 52);
+                    hud_rect(&c[0], h, (u16)(100 + i), 30 + 28 * i, 40, 48 + 28 * i, 52); /* 7 bars fit in 250 px */
                 op = hud_send(&c[0], 1000, 0, &lat);
                 OUTF("POLY phase %d: bar %d on %u: op %x in %u ms\n", k, i + 1, h, op, lat / 1000u);
             }
-            hud_vis(&c[0], h, 1);
-            hud_send(&c[0], 1000, 0, 0);
+            if (k >= 6) /* the pair 19/20 as the old layouts drove it: one call hides 19 and shows 20 */
+                hud_switch(&c[0], 19, 20);
+            else
+                hud_vis(&c[0], h, 1);
+            op = hud_send(&c[0], 1000, 0, 0);
+            OUTF("POLY phase %d: %s %u: op %x\n", k, k >= 6 ? "switch 19 ->" : "visible", h, op);
             {
                 int d = hud_drawn(h);
                 OUTF("POLY phase %d: shown; ImageGetSize on %u after %d ms\n", k, h, d);

@@ -123,17 +123,40 @@ void mh_frame(struct bmp *b, int rpm, char gear, const char *mode)
     mh_part(b, rpm, gear, mode, 0);
 }
 
+int mh_tyre_unit; /* MH_BAR, MH_PSI, MH_KPA */
+
+int mh_fmt_pres(char *o, int p, int unit)
+{
+    int n = 0, v;
+    if (p < 0) { /* no valid reading: dashes, never a number */
+        if (unit == MH_BAR)
+            o[0] = '-', o[1] = '.', o[2] = '-', o[3] = 0;
+        else
+            o[0] = '-', o[1] = '-', o[2] = 0;
+        return 0;
+    }
+    if (unit == MH_BAR) {
+        p += 5;
+        o[0] = (char)('0' + dig((u32)p, 100u));
+        o[1] = '.';
+        o[2] = (char)('0' + dig((u32)p, 10u));
+        o[3] = 0;
+        return 3;
+    }
+    /* bar x 100 is kPa; psi = kPa x 0.1450377, rounded */
+    v = unit == MH_KPA ? p : (int)sl_udiv((u32)p * 1450377u + 5000000u, 10000000u);
+    if (v >= 100)
+        o[n++] = (char)('0' + dig((u32)v, 100u));
+    if (v >= 10)
+        o[n++] = (char)('0' + dig((u32)v, 10u));
+    o[n++] = (char)('0' + dig((u32)v, 1u));
+    o[n] = 0;
+    return n;
+}
+
 static void fmt_bar(char *o, int p)
 {
-    if (p < 0) {
-        o[0] = '-', o[1] = '.', o[2] = '-', o[3] = 0;
-        return;
-    }
-    p += 5;
-    o[0] = (char)('0' + dig((u32)p, 100u));
-    o[1] = '.';
-    o[2] = (char)('0' + dig((u32)p, 10u));
-    o[3] = 0;
+    mh_fmt_pres(o, p, mh_tyre_unit);
 }
 
 static void fmt_temp(char *o, int t)
@@ -189,6 +212,15 @@ void mh_tyres(struct bmp *b, const int *pres, const int *temp, int warn)
     }
 }
 
+/* num / den rounded to the nearest, for either sign (sl_sdiv truncates; a sign-blind +den/2 rounded the cut the wrong way
+   and the band shrank by a pixel at some revs - tests/test_f80.c) */
+static int rdiv(int num, int den)
+{
+    int neg = (num < 0) != (den < 0);
+    u32 a = (u32)(num < 0 ? -num : num), b = (u32)(den < 0 ? -den : den), q = sl_udiv(2u * a + b, 2u * b);
+    return neg ? -(int)q : (int)q;
+}
+
 /* rpm x 100 at (x, y) on the slant (fitted to mh_rpm: 22.23 x - 28.46 y + 1594.8, rms 13 rpm) */
 static int slant_r(int x, int y) { return 2223 * x - 2846 * y + 159480; }
 
@@ -207,8 +239,8 @@ int mh_band_poly(int rpm, int *xy)
                 xy[2 * n] = ax, xy[2 * n + 1] = ay, n++;
             if ((ra < 0 && rb > 0) || (ra > 0 && rb < 0)) { /* the crossing: a + (b - a) x ra / (ra - rb), rounded */
                 int d = ra - rb;
-                xy[2 * n] = ax + sl_sdiv((bx - ax) * ra * 2 + d, 2 * d);
-                xy[2 * n + 1] = ay + sl_sdiv((by - ay) * ra * 2 + d, 2 * d);
+                xy[2 * n] = ax + rdiv((bx - ax) * ra, d);
+                xy[2 * n + 1] = ay + rdiv((by - ay) * ra, d);
                 n++;
             }
         }

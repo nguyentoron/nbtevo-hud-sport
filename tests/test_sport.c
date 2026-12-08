@@ -189,6 +189,9 @@ int main(int argc, char **argv)
     CHECK(sp_gear_of(-1, 3285, 50, ratios, 8, 0) == '1', "unknown: estimated 1st");
     CHECK(sp_gear_of(-1, 3500, 100, ratios, 8, 0) == 0, "unknown, between gears: nothing");
     CHECK(sp_gear_of(-1, 2000, -1, ratios, 8, 0) == 0, "nothing known: no gear");
+    CHECK(sp_gear_of(0, 3285, 50, ratios, 8, '3') == 0, "car data with an unknown gear value: no guess");
+    CHECK(sp_gear_of(14, 3285, 50, ratios, 8, 0) == 0, "an out-of-range gear value: no guess");
+    CHECK(sp_gear_of(-1, 3285, 50, ratios, 0, 0) == 0, "estimate switched off (no ratios): no gear");
     {
         struct hud_call c;
         sp_text(&c, HUD_DIST, "SPORT+");

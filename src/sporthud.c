@@ -902,6 +902,10 @@ char sp_gear_of(int raw, int rpm, int speed, const int *ratios, int n, char prev
         return 'D';
     if (raw >= 5 && raw <= 13)
         return (char)('1' + raw - 5);
+    /* the car sends a gear value we do not know (0, a transitional or invalid code): nothing rather than a guess - an
+       estimate is only for when there is no car data at all (raw -1) (audit 2026-12-08) */
+    if (raw != -1)
+        return 0;
     /* unknown (no car data, e.g. without the iDrive app): the gear from rpm / speed, as a fallback */
     r = sp_ratio(rpm, speed);
     if (!r || n <= 0)

@@ -603,7 +603,8 @@ static void *car(void *arg)
         nav = !strcmp(st, "nav");
         p[0] = (u8)((rpm * 4) >> 8);
         p[1] = (u8)(rpm * 4);
-        deliver_from(0x5000, 0x2021, 0x05, 0xCD0, 0xC, p, 2);
+        if (strcmp(st, "norpm")) /* "norpm": the engine-speed broadcast stops (audit 2026-12-08 tests) */
+            deliver_from(0x5000, 0x2021, 0x05, 0xCD0, 0xC, p, 2);
         if (night_sent != !strcmp(st, "night")) {
             u8 n = !strcmp(st, "night") ? 2 : 1;
             night_sent = n == 2;
@@ -618,7 +619,7 @@ static void *car(void *arg)
             f = fopen(path, "w");
             if (f) {
                 snprintf(b, sizeof b, "mode %d\nmode35up -1\ngear %d\nshift 0\nnav %d\npwf 4\nspeed %d\n",
-                         t / 15000 % 2 ? 5 : 4, gear + 4, nav, !strcmp(st, "stop") ? 0 : 20 + gear * 15);
+                         t / 15000 % 2 ? 5 : 4, !strcmp(st, "gear0") ? 0 : gear + 4, nav, !strcmp(st, "stop") ? 0 : 20 + gear * 15);
                 fputs(b, f);
                 fclose(f);
             }
@@ -673,6 +674,8 @@ int dsi_send(u16 dst, u8 fb, u8 inst, u16 fkt, u8 op, const u8 *p, u32 n)
         int i;
         for (i = 0; i < 4; i++) {
             u16 v = fkt == 0xC02 ? pr[i] : te[i];
+            if (!strcmp(getenv("SIM_TYRES"), "none")) /* as this car answered (2026-12-0x logs): FFFE, no reading */
+                v = 0xFFFE;
             a[2 * i] = (u8)(v >> 8), a[2 * i + 1] = (u8)v;
         }
         deliver_from(0x5000, SELF, 0x05, fkt, 0xC, a, 8);

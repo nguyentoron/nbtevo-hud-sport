@@ -64,4 +64,6 @@ cc -O1 -Wall -Wextra -Werror -Isrc tests/test_stages.c src/stages.c src/hud.c sr
 out/test_stages tests/data/cd0-broadcast.txt tests/data/drive-2026-11-19.txt | tail -1
 cc -O1 -Wall -Wextra -Werror -Isrc tests/test_sport.c src/sporthud.c src/hud.c src/util.c -o out/test_sport
 out/test_sport out/sport-calls.txt | tail -1
+cc -O1 -Wall -Wextra -Werror -Isrc tests/test_f80.c src/mhud.c src/bitmap.c src/hud.c src/util.c -o out/test_f80
+out/test_f80 | tail -1
 sha out/libshiftlight.so out/plugin/*
