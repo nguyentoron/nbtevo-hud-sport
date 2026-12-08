@@ -20,12 +20,15 @@ if r:
     print('== thu-da-giac (last run)')
     for m in re.finditer(r'POLY phase (\d) \(\d bars\): (.*)', r):
         print('  phase %s: %s' % (m.group(1), m.group(2)))
+    for m in re.finditer(r'POLY phase (\d) ANSWER: (.*)', r):
+        print('  phase %s driver: %s' % (m.group(1), m.group(2)))
     for m in re.finditer(r'POLY phase (\d) BENCH: (.*)', r):
         print('  phase %s BENCH %s' % (m.group(1), m.group(2)))
     refused = re.findall(r'POLY phase (\d): (?:bar \d+ on \d+|fill on \d+|line width on \d+): op ([0-9a-f]+)', r)
     bad = sorted({p for p, op in refused if op != 'd'})
     print('  phases with a call not acknowledged (op not d = ResultAck):', bad or 'none')
-    print('  NOTE: which phase SHOWED bars is only in the driver\'s video/notes, not in this log')
+    if 'ANSWER' not in r:
+        print('  NOTE: no driver answers in this run (SP_ASK): which phase showed bars is not in this log')
 
 codes = {}
 for m in re.finditer(r'gear code (-?\d+) -> (\S) \(was -?\d+; rpm (\d+), speed (-?\d+)', text):

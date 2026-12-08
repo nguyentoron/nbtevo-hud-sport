@@ -113,12 +113,27 @@ static void on_signal(int sig)
 static void on_ignored_signal(int sig) { (void)sig; }
 
 /* Enter stops it. End of input stops it too, unless it came at once (stdin is /dev/null). */
+/* SP_ASK=1 (thu-da-giac without a video): the driver answers what the HUD shows by typing; c/C/y = seen, k/K/n = not
+   seen, each followed by Enter. Any other key still stops the run, as before. */
+static volatile char g_ans;
 static void *stdin_thread(void *arg)
 {
     char c;
     u32 t = now_us();
     long r;
     (void)arg;
+    if (getenv("SP_ASK") && getenv("SP_ASK")[0] == '1') {
+        while ((r = read(0, &c, 1)) > 0) {
+            if (c == 'c' || c == 'C' || c == 'y' || c == 'Y')
+                g_ans = 'c';
+            else if (c == 'k' || c == 'K' || c == 'n' || c == 'N')
+                g_ans = 'k';
+            else if (c == 'q' || c == 'Q')
+                break;
+        }
+        g_stop = 1;
+        return 0;
+    }
     r = read(0, &c, 1);
     if (r > 0 || now_us() - t > 500000u)
         g_stop = 1;
@@ -3546,10 +3561,20 @@ static int run_sport(void)
                 OUTF("POLY phase %d: shown; ImageGetSize on %u after %d ms\n", k, h, d);
             }
             t0 = now_us();
-            while (!g_stop && now_us() - t0 < each * 1000000u) {
-                g_alive_us = now_us();
-                usleep(100000);
-            }
+            if (env_num("SP_ASK", 0, 0, 1)) { /* no video: ask the driver (up to 3 min), the answer goes in the log */
+                g_ans = 0;
+                OUTF("\n>>> PHAN %d: tren HUD co thay %d VACH TRANG khong?  Go c (co) hoac k (khong) roi Enter\n", k, k);
+                while (!g_stop && !g_ans && now_us() - t0 < 180000000u) {
+                    g_alive_us = now_us();
+                    usleep(100000);
+                }
+                OUTF("POLY phase %d ANSWER: %s\n", k, g_ans == 'c' ? "SEEN (driver: co)" : g_ans == 'k' ? "NOT SEEN (driver: khong)"
+                                                                                                      : "no answer");
+            } else
+                while (!g_stop && now_us() - t0 < each * 1000000u) {
+                    g_alive_us = now_us();
+                    usleep(100000);
+                }
             { /* the real-device timing of this recipe: SP_BENCH rounds of RemoveAll + fill + one AddPolygon (a bar that
                  grows, as the rev band would), each acknowledged, then ImageGetSize: when the cluster has DRAWN it.
                  Nothing simulated: answers as they come from the cluster */
