@@ -554,3 +554,7 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
       picture takes ~330 ms instead of ~850 (2.5x).
   - Next: thu-tx1.bat (SP_TXCHECK: tx 0 vs tx 1 on 19, then 12 s of revs over tx 1, driver answers).
     cai-hud-tx1.bat installs the one-surface bitmap HUD with sport-tx 1, only after that test says yes.
+- 2026-12-10 14:42 CAR (thu-tx1, engine off, driver's answers): tx 1 pictures on 19 are SHOWN whole and sharp (B yes);
+  12 s of revs over tx 1: 38 pictures, 319 ms avg / 345 max each (sent + drawn), 0 failed, driver: smoother and
+  faster, no picture faults (C yes). tx 0 reference: the same picture drawn after 242 ms (ImageGetSize only, after
+  sending). Next: cai-hud-tx1.bat (one surface, sport-tx 1), then a drive to confirm with the engine running.
