@@ -30,6 +30,22 @@ if r:
     if 'ANSWER' not in r:
         print('  NOTE: no driver answers in this run (SP_ASK): which phase showed bars is not in this log')
 
+for name in ('thu-kich-thuoc-anh', 'thu-delta'):
+    r = last.get(name)
+    if r:
+        print('== %s (last run)' % name)
+        for l in re.findall(r'(?m)^.*(?:SIZE tx|STACK|delta HUD \(tx).*$', r):
+            print('  ' + l.strip())
+        pts = {}
+        for m in re.finditer(r'SIZE tx (\d) width +\d+: +(\d+) bytes, sent \d+ ms, sent\+drawn (\d+) ms', r):
+            pts.setdefault(m.group(1), []).append((int(m.group(2)), int(m.group(3))))
+        for tx, p in sorted(pts.items()):  # least squares: time = base + bytes / rate
+            n = len(p); sx = sum(a for a, b in p); sy = sum(b for a, b in p)
+            sxx = sum(a * a for a, b in p); sxy = sum(a * b for a, b in p)
+            if n >= 2 and n * sxx - sx * sx:
+                k = (n * sxy - sx * sy) / (n * sxx - sx * sx); b0 = (sy - k * sx) / n
+                print('  tx %s fit: %.0f ms + %.3f ms/byte (%s B/s)' % (tx, b0, k, '%.0f' % (1000 / k) if k > 0 else 'n/a'))
+
 codes = {}
 for m in re.finditer(r'gear code (-?\d+) -> (\S) \(was -?\d+; rpm (\d+), speed (-?\d+)', text):
     codes.setdefault(int(m.group(1)), set()).add(m.group(2))

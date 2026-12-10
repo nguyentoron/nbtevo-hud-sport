@@ -2337,6 +2337,14 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
         bdraw_sum = 0, bdraw_n = 0, bdraw_max = 0, bdraw_miss = 0, band_gap = env_num("SP_BANDGAP", 5, 0, 50) * 1000u;
     u32 t_carf = 0, car_us = env_num("SP_CARMS", 50, 20, 250) * 1000u, tr_seen_p = 1, tr_seen_t = 0;
     int l_gcode = -2, band_panel = 0, tseen = 0;
+    /* the DELTA HUD (sport-band "d" / SP_DELTA=1, owner 2026-12-10: "like the factory M view, the ring stays, only
+       the small part inside changes"): the whole picture once on 19, then for each rev change ONLY the box of band
+       pixels that changed, as a small picture at its X,Y over the last (opaque, so a falling band goes dark too).
+       A gear/mode change sends only the gear+mode box. Every SP_DELTAMAX pieces (40) the surface is emptied and
+       sent whole again so the cluster's item list stays short. Needs pictures to STACK on one surface - unverified
+       on the car until thu-kich-thuoc-anh part 2 answers "c". */
+    int delta = 0, d_items = 0, delta_max = (int)env_num("SP_DELTAMAX", 40, 4, 200);
+    u32 t_full = 0, dl_n = 0, dl_bytes = 0, dl_ms = 0, dl_max = 0, dl_full = 0, dl_gear = 0, dl_bad = 0;
     u32 gseen = 0;
 
     sp_read_cfg(&K);
@@ -2402,6 +2410,15 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 poly = (int)env_num("SP_BANDPOLY", 1, 0, 1);
             if (getenv("SP_BANDPANEL"))
                 band_panel = (int)env_num("SP_BANDPANEL", 1, 0, 1);
+            if (read_small(pp, bb, sizeof bb) > 0)
+                delta = bb[0] == 'd';
+            if (getenv("SP_DELTA"))
+                delta = (int)env_num("SP_DELTA", 1, 0, 1);
+            if (delta)
+                poly = 0, two = 0;
+            snprintf(pp, sizeof pp, "%s/sport-tx", g_dir); /* the C05 channel: 0 (default) or 1 (asynchronous) */
+            if (!getenv("SP_TX") && read_small(pp, bb, sizeof bb) > 0 && (bb[0] == '0' || bb[0] == '1'))
+                g_bmp_tx = (u32)(bb[0] - '0');
             if (poly && band_panel) /* polygons may need panel 1 (the old polygon layout showed it): 'P' is a variant
                                        to choose only once thu-da-giac shows which recipe displays polygons here */
                 fr = 1;
@@ -2552,7 +2569,7 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             }
         } else /* the M band: in 80-rpm steps (2 px on the flat part); the shift colour at once */
             lit = rpm <= 0 ? 0 : rpm >= MH_SHIFT ? 10000 : (int)sl_udiv((u32)rpm + 40u, 80u) * 80;
-        if (poly && !style_tv) /* the polygon band in 40-rpm steps (1.2 px), the shift colour as +100000 */
+        if ((poly || delta) && !style_tv) /* the band in 40-rpm steps (1.2 px), the shift colour as +100000 */
             lit = rpm <= 0 ? 0 : (int)sl_udiv((u32)rpm + 20u, 40u) * 40 + (rpm >= MH_SHIFT ? 100000 : 0);
         { /* the tyre screen (sport-tyres: off | stop (default) | always): asked every 5 s, shown when stopped 5 s */
             int tp[4], tt[4], j, any = 0, spd = demo ? 0 : cfg->car.v[6], want;
@@ -2639,7 +2656,88 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
         /* 2026-12-04 13:10 the car: "very laggy, nothing like the cluster" - not reproduced in the simulation, which
            cannot know whether the cluster draws each picture as it acknowledges it or queues them: at most one
            picture per SP_BMPMIN ms (200 = 5 a second) and no look-ahead by default until the car's log says more */
-        if (poly && !style_tv) {
+        if (delta && !style_tv) {
+            int full = !d_static || (d_items >= delta_max && now - t_full >= 3000000u);
+            int r_new = lit >= 100000 ? lit - 100000 : lit, r_old = d_band >= 100000 ? d_band - 100000 : d_band;
+            int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0, what = 0, op = HUD_OP_RESULTACK, dr = 0;
+            u32 ts = now_us(), ms;
+            char g2 = gear ? gear : '-';
+            if (full)
+                what = 1;
+            else if (gear != d_gear || !str_eq(mode_txt, d_mode)) { /* the gear + mode box only */
+                what = 2;
+                bx0 = 28, by0 = 46, bx1 = 168, by1 = 98;
+            } else if (lit != d_band && (demo || g_bc_seq != sent_seq)) {
+                int lo = r_new < r_old ? r_new : r_old, hi = r_new < r_old ? r_old : r_new;
+                if ((lit >= 100000) != (d_band >= 100000)) /* the shift colour: every lit pixel changes */
+                    lo = 0;
+                sent_seq = g_bc_seq;
+                if (mh_delta_box(lo, hi, &bx0, &by0, &bx1, &by1))
+                    what = 3;
+                else
+                    d_band = lit; /* nothing visible changes between these revs */
+            }
+            if (what) {
+                mh_compose(&g_bmp, r_new, g2, mode_txt);
+                if (what == 1) { /* empty the surface, the whole picture (cut to its content) */
+                    int bx = 0, by = 0;
+                    hud_remove_all(&c[0], H);
+                    hud_send(&c[0], 1000, 0, 0);
+                    if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
+                        g_bmp_x = bx, g_bmp_y = by;
+                        op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                    } else
+                        op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                    d_items = 0;
+                    t_full = now;
+                    dl_full++;
+                } else { /* a piece: the box, x on a multiple of 4, every pixel opaque (black covers the last) */
+                    int x, y, w, hh;
+                    bx0 &= ~3;
+                    if (bx1 > 250)
+                        bx1 = 250;
+                    w = bx1 - bx0, hh = by1 - by0;
+                    bmp_init(&crop, w, hh, 0);
+                    for (y = 0; y < hh; y++)
+                        for (x = 0; x < w; x++)
+                            crop.px[y * w + x] = g_bmp.px[(y + by0) * 250 + x + bx0] | 0xFF000000u;
+                    g_bmp_x = bx0, g_bmp_y = by0;
+                    op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                    d_items++;
+                    if (what == 2)
+                        dl_gear++;
+                }
+                g_bmp_x = g_bmp_y = 0;
+                if (op == HUD_OP_RESULTACK && sync_on)
+                    dr = hud_drawn(H); /* the next piece only once this one is drawn: no backlog */
+                ms = (now_us() - ts) / 1000u;
+                if (op != HUD_OP_RESULTACK || dr < 0) {
+                    dl_bad++;
+                    d_static = 0; /* resend whole next time */
+                    if (++fails >= 5) {
+                        snprintf(b, sizeof b, "delta HUD: 5 pictures in a row not taken (last %04x): set up again", bmp_err());
+                        svc_event(b);
+                        return SV_FAIL;
+                    }
+                } else {
+                    fails = 0;
+                    oks++;
+                    d_static = 1;
+                }
+                dl_n++;
+                dl_bytes += bytes;
+                dl_ms += ms;
+                if (ms > dl_max)
+                    dl_max = ms;
+                sends++;
+                ms_sum += ms;
+                d_band = lit;
+                d_lit = lit;
+                d_gear = gear;
+                snprintf(d_mode, sizeof d_mode, "%s", mode_txt);
+                (*changes)++;
+            }
+        } else if (poly && !style_tv) {
             if (!d_static || gear != d_gear || !str_eq(mode_txt, d_mode)) { /* the static picture: seldom */
                 u32 ts = now_us(), ms;
                 int bx = 0, by = 0, i2, op;
@@ -2825,6 +2923,12 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                      cfg->car.v[2] == -1 && gear ? " estimated" : "", mode_txt, sends, oks, bytes, sends ? sl_udiv(ms_sum, sends) : 0,
                      sync_n ? sl_udiv(sync_sum, sync_n) : 0, sync_max, sync_miss, bc_rate);
             svc_log(b);
+            if (delta) {
+                snprintf(b, sizeof b, "delta HUD (tx %u): %u pictures (%u whole, %u gear/mode, %u rev pieces), %u bytes avg, "
+                         "sent+drawn %u ms avg %u max, %u not taken", g_bmp_tx, dl_n, dl_full, dl_gear, dl_n - dl_full - dl_gear,
+                         dl_n ? sl_udiv(dl_bytes, dl_n) : 0, dl_n ? sl_udiv(dl_ms, dl_n) : 0, dl_max, dl_bad);
+                svc_log(b);
+            }
             if (poly) {
                 snprintf(b, sizeof b, "polygon band on %d: %u updates (%u one-call rises, %u redraws), call %u ms avg %u max, "
                          "%u not taken; cluster drew it in %u ms avg %u max (%u checks, %u unanswered)",

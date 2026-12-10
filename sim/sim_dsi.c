@@ -57,10 +57,35 @@ struct surf {
     struct shape sh[MAXSH];
 };
 
+
 static dsi_hook_fn g_hook;
 static int g_up;
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct surf g_s[NH];
+
+/* SIM_STACK=1: pictures on one surface STACK (each one drawn over the last at its X,Y, opaque pixels only; RemoveAll
+   empties) - the behaviour thu-kich-thuoc-anh asks the car about; otherwise a picture replaces the last (default) */
+static void surf_put(int h, u32 *px, int w, int ht, int x, int y)
+{
+    if (getenv("SIM_STACK") && atoi(getenv("SIM_STACK"))) {
+        int i, j;
+        if (!g_s[h].bmp || g_s[h].bw != 250 || g_s[h].bh != 116 || g_s[h].bx || g_s[h].by) {
+            free(g_s[h].bmp);
+            g_s[h].bmp = calloc(250 * 116, 4);
+            g_s[h].bw = 250, g_s[h].bh = 116, g_s[h].bx = 0, g_s[h].by = 0;
+        }
+        for (i = 0; i < ht && i + y < 116; i++)
+            for (j = 0; j < w && j + x < 250; j++)
+                if (px[i * w + j] >> 24)
+                    g_s[h].bmp[(i + y) * 250 + j + x] = px[i * w + j];
+        free(px);
+        return;
+    }
+    free(g_s[h].bmp);
+    g_s[h].bmp = px;
+    g_s[h].bw = w, g_s[h].bh = ht, g_s[h].bx = x, g_s[h].by = y;
+}
+
 static u32 g_t0;
 static char g_state[16] = "hud", g_last_state[16] = "";
 static FILE *g_out;
@@ -253,6 +278,8 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
             free(hw);
             if (getenv("SIM_DRAWMS") && atoi(getenv("SIM_DRAWMS")) > 0 && g_dq_n < DQ) {
                 u32 nw = now_ms() - g_t0, d = (u32)atoi(getenv("SIM_DRAWMS"));
+                if (getenv("SIM_BPS") && atoi(getenv("SIM_BPS")) > 0) /* bandwidth model: SIM_DRAWMS fixed + bytes / SIM_BPS */
+                    d += (u32)((unsigned long long)acc_n[h] * 1000u / (unsigned)atoi(getenv("SIM_BPS")));
                 pthread_mutex_lock(&g_mx);
                 g_draw_busy = (g_draw_busy > nw ? g_draw_busy : nw) + d;
                 g_dq[g_dq_n].at = g_draw_busy;
@@ -274,12 +301,7 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
                     o->bmp[q] = q % 3 ? 0 : 0xFFFF00FFu;
                 fprintf(stderr, "sim: pictures on both 19 and 20: the other one spoilt\n");
             }
-            free(g_s[h].bmp);
-            g_s[h].bmp = px;
-            g_s[h].bw = w;
-            g_s[h].bh = ht;
-            g_s[h].bx = p[2] << 8 | p[3];
-            g_s[h].by = p[4] << 8 | p[5];
+            surf_put(h, px, w, ht, p[2] << 8 | p[3], p[4] << 8 | p[5]);
             pthread_mutex_unlock(&g_mx);
             }
         }
@@ -709,9 +731,7 @@ static void dq_apply(u32 now)
     for (i = 0; i < g_dq_n; i++) {
         if (g_dq[i].at <= now) {
             int h = g_dq[i].h;
-            free(g_s[h].bmp);
-            g_s[h].bmp = g_dq[i].px;
-            g_s[h].bw = g_dq[i].w, g_s[h].bh = g_dq[i].ht, g_s[h].bx = g_dq[i].x, g_s[h].by = g_dq[i].y;
+            surf_put(h, g_dq[i].px, g_dq[i].w, g_dq[i].ht, g_dq[i].x, g_dq[i].y);
         } else
             g_dq[k++] = g_dq[i];
     }

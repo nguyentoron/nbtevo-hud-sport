@@ -16,6 +16,11 @@ void mh_part(struct bmp *b, int rpm, char gear, const char *mode, int part);
    slant (0..2,000 rpm, a convex 5-point shape cut across where the revs end) and a flat bar (2,000..8,000, 52..236 x
    23..29); returns the points (0..8) in xy[2 n]; the revs along the band as fitted to mh_rpm (rms ~13 rpm) */
 int mh_band_poly(int rpm, int *xy);
+/* the whole picture as the delta HUD keeps it: the static parts (gear always white) + the band lit to rpm */
+void mh_compose(struct bmp *b, int rpm, char gear, const char *mode);
+/* the box (x1, y1 exclusive) of every band pixel whose rpm lies in (lo, hi]: what changes between those revs;
+   returns the pixel count (0: nothing changes) */
+int mh_delta_box(int lo, int hi, int *x0, int *y0, int *x1, int *y1);
 /* the tyre screen's pressure unit (sport-tyre-unit: bar | psi | kpa); pressures come in bar x 100 (= kPa) */
 enum { MH_BAR, MH_PSI, MH_KPA };
 extern int mh_tyre_unit;

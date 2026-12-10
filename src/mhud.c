@@ -259,3 +259,42 @@ int mh_band_poly(int rpm, int *xy)
         return 8;
     }
 }
+
+void mh_compose(struct bmp *b, int rpm, char gear, const char *mode)
+{
+    static struct bmp lay;
+    int i;
+    mh_part(b, 0, gear, mode, 1); /* outline, ticks, labels, gear (white), mode: what never moves with the revs */
+    mh_part(&lay, rpm, gear, mode, 2); /* the lit inside and the unlit zone stripes at these revs */
+    for (i = 0; i < 250 * 116; i++)
+        if (lay.px[i] >> 24)
+            b->px[i] = lay.px[i];
+}
+
+int mh_delta_box(int lo, int hi, int *x0, int *y0, int *x1, int *y1)
+{
+    int x, y, n = 0;
+    *x0 = 250, *y0 = 116, *x1 = -1, *y1 = -1;
+    for (y = MH_Y0; y < MH_Y1; y++)
+        for (x = 0; x < 250; x++) {
+            int i = mh_rpm[y - MH_Y0][x], r;
+            if (!i)
+                continue;
+            r = (i - 1) * 40;
+            if (r > lo && r <= hi) { /* this pixel is lit at one of the two revs and not at the other */
+                n++;
+                if (x < *x0)
+                    *x0 = x;
+                if (x > *x1)
+                    *x1 = x;
+                if (y < *y0)
+                    *y0 = y;
+                if (y > *y1)
+                    *y1 = y;
+            }
+        }
+    if (!n)
+        return 0;
+    (*x1)++, (*y1)++; /* exclusive */
+    return n;
+}
