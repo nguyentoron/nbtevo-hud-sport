@@ -3484,6 +3484,103 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
+    if (env_num("SP_BMPSIZE", 0, 0, 1)) {
+        /* Research 2026-12-10: JayJay3071/nbt-android-auto measured ImageAddBitmap on a 6WB as BANDWIDTH-bound - tx 0
+           ~7 KB/s (5.7 KB in 830 ms), tx 1 (asynchronous) 15-19 KB/s (7 KB in 360-490 ms). Ours, tx 0: ~4.1-4.4 KB
+           drawn in 715-750 ms (~5.7 KB/s, car 2026-12-04) - the same rate, so the size, not the picture, may set the
+           time. This run measures it (nothing for the driver to judge in part 1):
+           1  pieces of the M picture of 5 widths (bytes ~0.3..4 KB), on tx 0 and tx 1, 3 each: send time and drawn
+              time (ImageGetSize answered) per piece
+           2  (asks c/k) do pictures STACK on one surface? the M picture (revs 0), then only the lit band 0..4000 as a
+              small piece at its place: both seen = stacking (a rev band can then be sent as small pieces) */
+        static struct bmp full, piece;
+        static const int wid[5] = { 24, 48, 96, 160, 248 };
+        u32 bytes = 0, t0;
+        int i, k, tx, op;
+        struct hud_call c[1];
+        g_hud_max = 0x40;
+        g_bmp_nowait = 1, g_bmp_gap = 0, g_bmp_rle16 = 1;
+        g_bmp_hdr[0] = 0x83, g_bmp_hdr[1] = 1, g_bmp_hdr[2] = 1, g_bmp_hdr[3] = 0;
+        g_bmp_seg = 438, g_bmp_tgahdr = -1, g_bmp_raw = 0, g_bmp_geo = 0;
+        clear_hud();
+        hud_vis(&c[0], HUD_FRAME, 0);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 16, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 19, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        mh_frame(&full, 6500, '4', "SPORT"); /* a busy picture: band lit to 6500, gear, mode */
+        for (tx = 0; tx <= 1 && !g_stop; tx++) {
+            g_bmp_tx = (u32)tx;
+            for (k = 0; k < 5 && !g_stop; k++) {
+                u32 ss = 0, sd = 0, n = 0, mx = 0, refused = 0;
+                for (i = 0; i < 3 && !g_stop; i++) {
+                    int x, y, w = wid[k], d;
+                    u32 ts, sent;
+                    g_alive_us = now_us();
+                    hud_remove_all(&c[0], 19);
+                    hud_send(&c[0], 1000, 0, 0);
+                    bmp_init(&piece, w, 116, 0);
+                    for (y = 0; y < 116; y++)
+                        for (x = 0; x < w; x++)
+                            piece.px[y * w + x] = full.px[y * 250 + x];
+                    g_bmp_x = 0, g_bmp_y = 0;
+                    ts = now_us();
+                    op = hud_bitmap_try(19, &piece, 1000, &bytes);
+                    sent = (now_us() - ts) / 1000u;
+                    d = hud_drawn(19);
+                    if (op != HUD_OP_RESULTACK || d < 0)
+                        refused++;
+                    else {
+                        u32 tot = (now_us() - ts) / 1000u;
+                        ss += sent, sd += tot, n++;
+                        if (tot > mx)
+                            mx = tot;
+                    }
+                }
+                OUTF("SIZE tx %d width %3d: %5u bytes, sent %u ms, sent+drawn %u ms avg %u max (%u ok, %u failed)\n", tx, wid[k],
+                     bytes, n ? sl_udiv(ss, n) : 0, n ? sl_udiv(sd, n) : 0, mx, n, refused);
+            }
+        }
+        /* 2: stacking */
+        g_bmp_tx = 0;
+        hud_remove_all(&c[0], 19);
+        hud_send(&c[0], 1000, 0, 0);
+        mh_frame(&full, 0, '4', "SPORT");
+        g_bmp_x = g_bmp_y = 0;
+        op = hud_bitmap_try(19, &full, 1000, &bytes);
+        (void)hud_drawn(19);
+        {
+            static struct bmp lit;
+            int x, y, x0 = 12, x1 = 116, y0 = 18, y1 = 74, w = x1 - x0, h = y1 - y0; /* the band 0..4000 (x0 a multiple of 4) */
+            u32 ts;
+            int d;
+            mh_frame(&lit, 4000, '4', "SPORT");
+            bmp_init(&piece, w, h, 0);
+            for (y = 0; y < h; y++)
+                for (x = 0; x < w; x++)
+                    piece.px[y * w + x] = lit.px[(y + y0) * 250 + x + x0];
+            g_bmp_x = x0, g_bmp_y = y0;
+            ts = now_us();
+            op = hud_bitmap_try(19, &piece, 1000, &bytes);
+            d = hud_drawn(19);
+            g_bmp_x = g_bmp_y = 0;
+            OUTF("STACK piece %dx%d at %d,%d: %u bytes, %s, sent+drawn %u ms%s\n", w, h, x0, y0, bytes,
+                 op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", (now_us() - ts) / 1000u, d < 0 ? " (not answered)" : "");
+            g_ans = 0;
+            t0 = now_us();
+            OUTF("\n>>> Tren HUD: thay HINH M (so 4, chu SPORT, cac vach 2-4-6-8) VA vong tua SANG tu 0 den 4? c = thay ca hai, k = chi "
+                 "thay 1 phan (Enter)\n");
+            while (!g_stop && !g_ans && now_us() - t0 < 180000000u) {
+                g_alive_us = now_us();
+                usleep(100000);
+            }
+            OUTF("STACK ANSWER: %s\n", g_ans == 'c' ? "BOTH SEEN (stacking)" : g_ans == 'k' ? "NOT both (replaces?)" : "no answer");
+        }
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
     if (env_num("SP_P56", 0, 0, 1)) {
         /* car 2026-12-08 10:4x (thu-da-giac v4, the driver's answers): polygons SHOW only on 5/6 with panel 1 shown
            (phase 5); never on 19/20, whatever the visibility recipe; every call acknowledged ~265 ms, ImageGetSize

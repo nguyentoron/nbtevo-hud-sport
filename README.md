@@ -37,6 +37,10 @@ suất lốp) lên HUD gốc bằng lệnh HUDTerminal của cụm đồng hồ 
 - **Màn áp suất lốp (bitmap)**: đã làm và chạy trên giả lập. Giao diện mới nhất chưa được xác nhận lại trên xe.
 - **Biển báo từ CarPlay/VietMap lên HUD**: chưa làm, mới bàn khả năng (cần ghi log route guidance qua iAP2).
 
+### Nghiên cứu các repo khác (10/12/2026)
+
+[`docs/research-2026-12-10.md`](docs/research-2026-12-10.md): tốc độ vẽ ảnh có thể do kênh truyền (tx 1 nhanh gấp 2–3 lần trên 6WB), ghép ảnh nhỏ, thanh có sẵn 0x227, nguồn dữ liệu số/lốp.
+
 ### Kiểm tra lại toàn bộ ngày 08/12/2026
 
 Tiếp theo: [`docs/audit-2026-12-08b.md`](docs/audit-2026-12-08b.md) (thứ tự thử trên xe, đo thật, khóa bản nhanh).
@@ -68,7 +72,8 @@ repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên
 | `thu-hud-bitmap.bat` | Chạy thử bitmap một lần, không cài |
 | `thu-toc-do.bat` | Đo thời gian cụm vẽ ảnh (log `drawn X ms`) |
 | `thu-da-giac.bat` | 7 phần, trả lời c/k. Kết quả 08/12: đa giác **chỉ hiện ở vùng 5/6** khi bật panel 1 |
-| `thu-vung-56.bat` | Vùng 5/6: cần panel 1 không, đặt cạnh hình M được không, ảnh vị trí, đo tốc độ |
+| `thu-vung-56.bat` | (bỏ, theo quyết định 08/12) |
+| `thu-kich-thuoc-anh.bat` | Đo tốc độ vẽ ảnh theo số byte, kênh tx 0 / tx 1, và thử ghép ảnh nhỏ lên ảnh lớn (1 câu hỏi c/k) |
 | `thu-ap-suat-lop.bat` | Chỉ đọc dữ liệu 05.00 C00..C3F, tìm áp suất lốp (chạy sau khi lái xe ≥ 2 phút) |
 | `thu-vong-tua-nhanh.bat` | Thử dải vòng tua đa giác (A) và thanh 0x227 (B) |
 | `cai-hud-nhanh.bat` | **Đang khóa**: chỉ mở khi đa giác đã được xác nhận hiện trên xe |
