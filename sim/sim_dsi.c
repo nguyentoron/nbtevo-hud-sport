@@ -63,24 +63,9 @@ static int g_up;
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct surf g_s[NH];
 
-/* SIM_STACK=1: pictures on one surface STACK (each one drawn over the last at its X,Y, opaque pixels only; RemoveAll
-   empties) - the behaviour thu-kich-thuoc-anh asks the car about; otherwise a picture replaces the last (default) */
+/* a picture replaces the surface's last one (car 2026-12-10: pictures do not stack) */
 static void surf_put(int h, u32 *px, int w, int ht, int x, int y)
 {
-    if (getenv("SIM_STACK") && atoi(getenv("SIM_STACK"))) {
-        int i, j;
-        if (!g_s[h].bmp || g_s[h].bw != 250 || g_s[h].bh != 116 || g_s[h].bx || g_s[h].by) {
-            free(g_s[h].bmp);
-            g_s[h].bmp = calloc(250 * 116, 4);
-            g_s[h].bw = 250, g_s[h].bh = 116, g_s[h].bx = 0, g_s[h].by = 0;
-        }
-        for (i = 0; i < ht && i + y < 116; i++)
-            for (j = 0; j < w && j + x < 250; j++)
-                if (px[i * w + j] >> 24)
-                    g_s[h].bmp[(i + y) * 250 + j + x] = px[i * w + j];
-        free(px);
-        return;
-    }
     free(g_s[h].bmp);
     g_s[h].bmp = px;
     g_s[h].bw = w, g_s[h].bh = ht, g_s[h].bx = x, g_s[h].by = y;
@@ -410,15 +395,6 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
     pthread_mutex_lock(&g_mx);
     switch (fkt) {
     case 0x220: g_s[h].n = 0; free(g_s[h].bmp); g_s[h].bmp = 0; break;
-    case 0xC06: /* ImageSetPositionRotation: modelled as moving the surface's picture (SIM_C06=abs|off; unknown on the car) */
-        if (n >= 6) {
-            int xv = (short)(p[2] << 8 | p[3]), yv = (short)(p[4] << 8 | p[5]);
-            if (getenv("SIM_C06") && !strcmp(getenv("SIM_C06"), "abs"))
-                g_s[h].bx = xv, g_s[h].by = yv;
-            else if (getenv("SIM_C06") && !strcmp(getenv("SIM_C06"), "off"))
-                g_s[h].bx = 52 + xv;
-        }
-        break;
     case 0x21B: if (n >= 3) g_s[h].fill = p[2]; break;
     case 0x204: if (n >= 3) g_s[h].vis = p[2]; break;
     case 0x20E: /* [hide][show] */

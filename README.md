@@ -1,100 +1,156 @@
-# Sport HUD cho BMW F80 M3 (NBT Evo ID6, cụm đồng hồ 6WA, HUD gốc)
+# Sport HUD for the BMW F80 M3 (NBT Evo ID6, 6WA cluster, factory HUD)
 
-Ứng dụng chạy trên đầu NBT Evo (QNX). Nó vẽ HUD kiểu BMW M (dải vòng tua, số đang chạy cạnh km/h, chế độ lái, màn áp
-suất lốp) lên HUD gốc bằng lệnh HUDTerminal của cụm đồng hồ (FBlock 0x82). Xe thử: F80 M3 2015, cụm đồng hồ 6WA
-(Continental/Jade), đầu NBT EVO N18092I.
+*English below · [Tiếng Việt ở phần sau](#tiếng-việt)*
 
-![Mẫu HUD kiểu M (ảnh mô phỏng)](docs/images/hud-m-mau.png)
+![M-style HUD (simulator picture)](docs/images/hud-m-mau.png)
 
-## Trạng thái (04/12/2026)
+## English
+
+An app for the NBT Evo head unit (QNX). It draws a BMW-M-style HUD on the factory head-up display, through the
+instrument cluster's HUDTerminal (MOST FBlock 0x82):
+
+- an M rev band;
+- the gear next to the km/h;
+- the drive mode;
+- a tyre-pressure screen.
+
+Test car: 2015 F80 M3, 6WA (Continental / Jade) cluster, NBT EVO N18092I.
+
+### What works (seen in the car)
+
+- **Pictures on the HUD:** the cluster's picture format, NBT_RLE16, was found by reading the NBT firmware
+  (`src/bitmap.c`). Pictures show sharp, without streaks.
+- **One surface only (19)**, with the navigation panel (1) hidden, so there is no black trapezoid and no overlapping.
+- **Smooth revs:** pictures go on the MOST **asynchronous channel (tx 1)**. Measured in the car (2026-12-10):
+  - tx 1: every picture drawn in ~320 ms, whatever its size, about **3 pictures a second**;
+  - tx 0: ~850 ms for a full picture.
+
+  The driver's verdict was "very smooth". Each picture waits until the cluster has drawn it (ImageGetSize), so
+  nothing queues behind it.
+- **The gear** comes from iDrive's `driving.gear`. An unknown code shows "-", never a guess.
+- **The drive mode** follows the car.
+- **The HUD steps aside** for BMW and CarPlay turn arrows.
+- **Light on the NBT:**
+  - no new picture while the revs only wobble (60-rpm hysteresis);
+  - the settings are read once a second;
+  - drawing a picture takes ~0.2 ms (host).
+- **Tyre screen:** shown 2 s after stopping (`sport-tyre-delay`), in bar, psi or kPa (`sport-tyre-unit`).
+
+### Known limits (measured, not guessed)
+
+- The factory **M View** is drawn by the cluster itself from its own rev signal. Its state machines are
+  `TachoHud`, `TachoShiftLightsHud` and `GearMHud` (firmware 000025A6). The head unit cannot feed it.
+- Things that do **not** work on this cluster, all tried in the car:
+  - polygons on 19/20 (they show only on the navigation surfaces 5/6, behind its black panel);
+  - stacking small pictures on one surface (a picture replaces the last);
+  - moving a picture with ImageSetPositionRotation (C06);
+  - two picture surfaces at once (they break up with the engine running).
+- **Tyre pressures:** this car's 05.00 C02/C09 answered `FFFE` (no value). No CDS property carries pressures. A real
+  source is still being looked for, and nothing is shown without valid values.
+
+### Install (Windows, folder `kit-f80/`)
+
+You need an ENET cable, SSH on the head unit and Windows with `ssh`. Every bat asks for the **root password**: type
+it yourself; it is not stored in this repository. The iDrive app (ShiftLight plugin, `kit/install-app.bat`) must
+already be installed.
+
+| File | What it does |
+|---|---|
+| `cai-hud-tx1.bat` | **Install** the bitmap HUD on one surface, tx 1 (recommended) |
+| `cai-hud-bitmap.bat` | Install the same HUD on tx 0 (fallback) |
+| `bo-hud-bitmap.bat` | Uninstall: back to the previous HUD |
+| `status.bat` | Status |
+| `lay-log-so-lop.bat` | Read-only: gear codes and raw tyre data after a drive |
+| `thu-ap-suat-lop.bat` | Read-only: scan of 05.00 C00..C3F (tyre data hunt) |
+| `do-hieu-nang.bat` | Read-only: CPU / RAM of the HUD and iDrive, HUD on vs off |
+
+`files/hudsport-worker-bitmap.so` and `files/bmptest.so` are the same build; checksums are in
+`files/SHA256SUMS.txt`. Results go to `hud-tool-result.txt`. `tools/analyze_carlog.py` summarises a result file.
+
+**Settings** (files in the plugin folder `/var/opt/hmi/data/ID5/Plugins/ShiftLight`):
+
+| File | Values |
+|---|---|
+| `sport-tx` | `1` (fast) or `0` |
+| `sport-tyre-delay` | Seconds stopped before the tyre screen (2) |
+| `sport-tyre-unit` | `bar`, `psi` or `kpa` |
+| `sport-gear-est` | `1` estimates the gear only when the car sends none (default off) |
+
+### Build, tests, simulator
+
+```
+./build.sh                 # clang + ld.lld (no QNX SDK); runs the host tests
+sim/build.sh && python3 -I sim/scenarios.py   # simulator scenarios (stale revs, gear codes, tyres)
+```
+
+The simulator (`sim/`) runs the real worker against a model of this car's cluster: the NBT_RLE16 decoder, drawing
+time (`SIM_DRAWMS`, `SIM_BPS`), rev profiles (`SIM_PULL`, `SIM_IDLE`) and scripted states. Every measurement is in
+[`docs/findings.md`](docs/findings.md). The reports are:
+
+- [`docs/audit-2026-12-08.md`](docs/audit-2026-12-08.md) and [`docs/audit-2026-12-08b.md`](docs/audit-2026-12-08b.md):
+  the audit;
+- [`docs/research-2026-12-10.md`](docs/research-2026-12-10.md): other ID6/MGU repositories and the factory M view;
+- `docs/archive/`: dropped experiments.
+
+> ⚠️ Test while **parked**. Keep `bo-hud-bitmap.bat` and SSH at hand. The app only reads car data and draws through
+> the HUDTerminal: it never writes to engine, gearbox, DSC or TPMS.
+
+## Tiếng Việt
+
+Ứng dụng chạy trên đầu NBT Evo (QNX). Nó vẽ HUD kiểu BMW M lên HUD zin thông qua HUDTerminal của cụm đồng hồ
+(MOST FBlock 0x82):
+
+- dải vòng tua M;
+- số đang chạy cạnh km/h;
+- chế độ lái;
+- màn áp suất lốp.
+
+Xe thử: F80 M3 2015, đồng hồ 6WA, đầu NBT EVO N18092I.
 
 ### Đã làm được (đã thấy trên xe)
 
-- **Giải được định dạng ảnh của cụm 6WA**: kiểu ảnh 0x83 là NBT_RLE16, đã port đúng từ firmware NBT
-  (`src/bitmap.c`, `bmp_rle16nbt`). Ảnh lên HUD rõ nét, hết sọc. Cắt ảnh nhỏ và đặt đúng chỗ (X,Y trong header) cũng
-  chạy.
-- **HUD sạch, không còn mảng đen**: mảng đen là hình thang của tấm khung (panel 1) vẽ đè lên lớp 19. Đã tắt tấm này.
-- **Giao diện kiểu M bằng bitmap** (`src/mhud.c`): dải vòng tua, vạch 2/4/6/8, vạch vàng/đỏ, số to cạnh km/h, chế độ
-  lái (COMFORT/SPORT/SPORT+...).
-- **Số và chế độ lái đổi theo xe**. Lỗi "lên số 6 mà HUD vẫn số 2" đã hết: trước đây ảnh bị dồn hàng trong cụm đồng
-  hồ, nay mỗi ảnh đợi cụm vẽ xong mới gửi ảnh sau (lệnh ImageGetSize C04). Log ngày 04/12: không ảnh nào kẹt.
-- **Tự nhường HUD** khi dẫn đường BMW hoặc CarPlay hiện mũi tên, xong thì vẽ lại.
-- **Giả lập** (`sim/`): mô phỏng cụm 6WA gồm giải mã ảnh, hàng đợi vẽ (~720 ms/ảnh), lỗi 2 lớp ảnh khi nổ máy, tua
-  máy khi đạp ga và màn áp suất lốp. Ảnh trên xe khớp với giả lập.
-- **Đọc được ảnh icon trong firmware cụm đồng hồ** (395–470 icon giải mã bằng NBT_RLE16).
+- **Ảnh lên HUD:** đã tìm ra định dạng ảnh NBT_RLE16 bằng cách đọc firmware NBT. Ảnh lên HUD rõ nét, không sọc.
+- **Chỉ vẽ 1 lớp (19)** và tắt tấm khung, nên không còn mảng đen, không bị chồng hình.
+- **Vòng tua mượt:** gửi ảnh qua **kênh tx 1**. Đo trên xe ngày 10/12/2026:
+  - tx 1: mỗi ảnh khoảng 320 ms, ảnh to hay nhỏ cũng vậy, tức khoảng **3 ảnh mỗi giây**;
+  - tx 0: khoảng 850 ms cho một ảnh đầy đủ.
 
-### Chưa làm được
+  Chủ xe nhận xét "rất mượt". Mỗi ảnh đều đợi đồng hồ vẽ xong nên không bị dồn hàng.
+- **Số đang chạy** lấy từ `driving.gear` của iDrive. Gặp mã lạ thì hiện "-", không đoán.
+- **Chế độ lái** theo xe.
+- **Tự nhường HUD** cho mũi tên dẫn đường của BMW và CarPlay.
+- **Nhẹ cho NBT:**
+  - vòng tua chỉ dao động nhẹ thì không gửi ảnh mới;
+  - file cài đặt đọc 1 lần mỗi giây;
+  - vẽ một ảnh mất khoảng 0,2 ms.
+- **Màn áp suất lốp:** hiện sau khi dừng xe 2 giây, đơn vị bar, psi hoặc kPa.
 
-- **Dải vòng tua chưa mượt.** Đo trên xe: cụm 6WA cần **715–750 ms để vẽ một ảnh bitmap**, cắt nhỏ hay để nguyên
-  đều vậy. Dải vòng tua bằng bitmap chỉ cập nhật được ~1,3 lần/giây nên chậm hơn kim đồng hồ. Đây là giới hạn của cụm
-  đồng hồ, tối ưu code không vượt được.
-- **Dải vòng tua bằng đa giác (lớp 20) không hiện.** Code đã xong (`mh_band_poly`, `sport-band` = `p`). Lần thử
-  04/12 14:56: cụm nhận hết lệnh (~250 ms/lệnh) nhưng HUD không hiện gì. Đang chờ kết quả `kit-f80/thu-da-giac.bat`
-  để biết đa giác hiện ở lớp nào (20, 19, 5/6, có hay không bật tấm khung).
-- **Thanh có sẵn của cụm (lệnh 0x227/0x229 trên lớp 21/22)**: chưa có kết quả, lần thử bị dừng giữa chừng.
-- **Hai ảnh bitmap cùng lúc (19 + 20) bị vỡ khi nổ máy**, nên hiện chỉ dùng một ảnh trên lớp 19.
-- **Màu đỏ cho đa giác**: chưa biết số màu đỏ trong bảng màu HUD, tạm dùng cam (8 ban ngày, 4 ban đêm).
-- **Màn áp suất lốp (bitmap)**: đã làm và chạy trên giả lập. Giao diện mới nhất chưa được xác nhận lại trên xe.
-- **Biển báo từ CarPlay/VietMap lên HUD**: chưa làm, mới bàn khả năng (cần ghi log route guidance qua iAP2).
+### Giới hạn (đã đo, không phải đoán)
 
-### Nghiên cứu các repo khác (10/12/2026)
+- **M View zin** do đồng hồ tự vẽ từ tín hiệu vòng tua của nó. Đầu NBT không đưa dữ liệu vào được.
+- Những cách **không chạy** trên đồng hồ này (đều đã thử trên xe):
+  - vẽ đa giác trên lớp 19/20;
+  - ghép ảnh nhỏ đè lên ảnh lớn;
+  - dịch chuyển ảnh bằng lệnh C06;
+  - dùng 2 lớp ảnh cùng lúc.
+- **Áp suất lốp:** xe chưa trả về số thật (FFFE). HUD không hiện số khi không có dữ liệu thật.
 
-[`docs/research-2026-12-10.md`](docs/research-2026-12-10.md): tốc độ vẽ ảnh có thể do kênh truyền (tx 1 nhanh gấp 2–3 lần trên 6WB), ghép ảnh nhỏ, thanh có sẵn 0x227, nguồn dữ liệu số/lốp.
+### Cài đặt (thư mục `kit-f80/`)
 
-### Kiểm tra lại toàn bộ ngày 08/12/2026
+Xem bảng file ở phần English. Tóm tắt:
 
-Tiếp theo: [`docs/audit-2026-12-08b.md`](docs/audit-2026-12-08b.md) (thứ tự thử trên xe, đo thật, khóa bản nhanh).
+- **Cài:** `cai-hud-tx1.bat`.
+- **Gỡ:** `bo-hud-bitmap.bat`.
+- **Dự phòng (tx 0):** `cai-hud-bitmap.bat`.
+- Mỗi file bat sẽ hỏi mật khẩu root; bạn tự gõ, mật khẩu không lưu trong repo.
+- Phải cài app iDrive trước (`kit/install-app.bat`).
 
-
-Xem [`docs/audit-2026-12-08.md`](docs/audit-2026-12-08.md): nguồn dữ liệu RPM, số và lốp, các thay đổi, bài test và
-cách thử trên xe. Tóm tắt:
-
-- **RPM** lấy từ bản tin CD0 (~10 lần/giây, đã kiểm trên xe). Nếu quá 0,5 giây không có bản tin mới thì không vẽ
-  vòng tua (trước đây là 1 giây).
-- **Số** lấy từ `driving.gear` của iDrive. Mã lạ hiện "-" chứ không đoán. Chỉ đoán số khi hoàn toàn không có dữ liệu
-  xe (có thể tắt bằng `sport-gear-est 0`).
-- **Áp suất lốp: chưa có nguồn dữ liệu thật trên xe này.** C02/C09 trả FFFE (không có số), tên CDS báo lỗi 400. Màn
-  lốp không hiện khi không có số thật, giá trị cũ hơn 30 giây bị bỏ. Có thêm đơn vị bar/psi/kPa
-  (`sport-tyre-unit`). Thử bằng `thu-ap-suat-lop.bat` sau khi chạy xe.
-- **Đa giác:** `thu-da-giac.bat` nay có 7 phần. Phần 7 là đúng cách vẽ cũ đã từng hiện trên xe, dùng để đối chứng.
-- **Test mới:** `tests/test_f80.c` (2119 kiểm tra) và `sim/scenarios.py` (29 kiểm tra trên giả lập). Test đã tìm ra
-  một lỗi làm tròn trong hình đa giác, đã sửa.
-
-## Cài đặt và thử (Windows, thư mục `kit-f80/`)
-
-Cần cáp ENET, SSH vào đầu NBT, Windows có `ssh`. Mỗi file .bat hỏi **mật khẩu root**, bạn tự gõ (không lưu trong
-repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên dưới.
-
-| File | Việc |
-|---|---|
-| `cai-hud-bitmap.bat` | Cài HUD bitmap làm mặc định (bản đang dùng tốt nhất) |
-| `bo-hud-bitmap.bat` | Gỡ, trả lại bản cũ |
-| `thu-hud-bitmap.bat` | Chạy thử bitmap một lần, không cài |
-| `thu-toc-do.bat` | Đo thời gian cụm vẽ ảnh (log `drawn X ms`) |
-| `thu-da-giac.bat` | 7 phần, trả lời c/k. Kết quả 08/12: đa giác **chỉ hiện ở vùng 5/6** khi bật panel 1 |
-| `thu-vung-56.bat` | (bỏ, theo quyết định 08/12) |
-| `thu-tx1.bat` | Thử kênh tx 1 trên 1 lớp (19): xe đo vẽ ~335 ms/ảnh thay vì ~850 ms (3 câu c/k) |
-| `cai-hud-tx1.bat` | Cài HUD bitmap 1 lớp qua tx 1. **Chỉ cài khi thu-tx1 trả lời c ở B và C** |
-| `thu-di-chuyen.bat` | Cách của M View zin: ảnh gửi 1 lần, chỉ dịch chuyển bằng lệnh nhỏ C06 (3 câu hỏi c/k) |
-| `thu-delta.bat` | HUD kiểu M zin: vòng đứng yên, chỉ gửi mảnh nhỏ phần vòng tua đổi (tx 0 rồi tx 1). Chỉ chạy sau khi ghép ảnh được |
-| `thu-kich-thuoc-anh.bat` | Đo tốc độ vẽ ảnh theo số byte, kênh tx 0 / tx 1, và thử ghép ảnh nhỏ lên ảnh lớn (1 câu hỏi c/k) |
-| `thu-ap-suat-lop.bat` | Chỉ đọc dữ liệu 05.00 C00..C3F, tìm áp suất lốp (chạy sau khi lái xe ≥ 2 phút) |
-| `thu-vong-tua-nhanh.bat` | Thử dải vòng tua đa giác (A) và thanh 0x227 (B) |
-| `cai-hud-nhanh.bat` | **Đang khóa**: chỉ mở khi đa giác đã được xác nhận hiện trên xe |
-| `do-hieu-nang.bat` | Chỉ đọc: CPU/RAM của HUD và iDrive khi HUD chạy và khi tắt |
-| `lay-log-so-lop.bat` | Chỉ đọc: lấy mã số từ hộp số và dữ liệu lốp thô sau khi lái xe |
-| `status.bat` | Xem trạng thái |
-
-`files/hudsport-worker-bitmap.so` và `files/bmptest.so` là cùng một bản build (mã băm trong `files/SHA256SUMS.txt`).
-Kết quả ghi vào `hud-tool-result.txt`.
-
-Build: `./build.sh` (clang cho QNX ARM), giả lập: `sim/build.sh` rồi `out/hudsim` (biến `SIM_*`, xem `sim/sim_dsi.c`).
-Mọi kết quả đo trên xe nằm trong [`docs/findings.md`](docs/findings.md).
+> ⚠️ Chỉ thử khi **xe đỗ**. Ứng dụng chỉ đọc dữ liệu xe và vẽ lên HUD, không ghi gì vào động cơ, hộp số, DSC hay hệ thống
+> áp suất lốp.
 
 ---
 
-## Bản cũ (vẽ bằng lệnh vector, F30)
-
+## Earlier version: vector HUD for the F30 (`kit/`)
 
 Draws on the **factory head-up display** of a BMW F30 with an NBT Evo head unit (iDrive 6):
 
@@ -112,7 +168,7 @@ st1ng (nbtevo-carplay-advanced), NBT-AAD and ID6 Apps (see `NOTICE`). A personal
 
 > ⚠️ Test while **parked**. Always keep SSH access and `uninstall-app.bat` at hand to remove it.
 
-## How it works
+### How it works
 
 The head unit does not send video to the HUD. The instrument cluster (KOMBI) draws the HUD picture and sends it to the
 HUD over LVDS; the head unit tells the cluster what to draw over MOST, through the cluster's **HUDTerminal**
@@ -121,7 +177,7 @@ runs on the head unit (QNX), opens its own client of the head unit's MOST servic
 fill colour (0x21B), polygons (0x21D), text (0x210), clear (0x220), visibility (0x204) and double-buffer switching
 (0x20E). It steps aside while the BMW navigation or a CarPlay route uses the HUD.
 
-## Install (Windows)
+### Install (Windows, `kit/`)
 
 You need: an ENET cable, SSH enabled on the head unit, and Windows with `ssh`.
 
@@ -133,28 +189,7 @@ You need: an ENET cable, SSH enabled on the head unit, and Windows with `ssh`.
 
 Remove: `uninstall-app.bat`, then restart iDrive.
 
-## The `hud-tool.bat` tool
-
-| Item | What it does |
-|---|---|
-| 1 | Measure the size of every HUD surface (draws nothing) |
-| 2 / 3 | Show the picture surfaces in turn / one of them (outline + numbered bars) |
-| 4 | Show text in text surface 2, 3 or 4 |
-| 5 / 6 | Clear the HUD / turn the sport HUD back on |
-| 7 | Try 16 colours (find white / transparent by day and night) |
-| 8 | Watch the surface sizes while the music list is opened |
-| 9 / 10 | Search for CDS data names / show the data the app receives |
-| 11 | Ask the car for every 05.00 function C00..C3F (read-only) |
-| 12 | Quick read of tyre pressure + temperature (05.00 C02 / C09) |
-| 13 | Preview the tyre screen with made-up numbers (30 s) |
-| 14 | Record the cluster's MOST messages for 90 s (read-only) |
-| 15 | Get the cluster log the app keeps by itself (`kombi-log.txt`) |
-| 16 / 17 | Draw the rev / tyre screen into the second set of surfaces (19/20 + frame 16, 250 × 116) |
-| 18 | Restart iDrive and turn the sport HUD on |
-
-Results are appended to `hud-tool-result.txt` next to the bat file.
-
-## Measured on the F30 (see `docs/F30-NOTES.md`)
+### Measured on the F30 (see `docs/F30-NOTES.md`)
 
 - Only the **120 × 72 picture** (HUDTerminal 82/00, handles 5/6) shows on the windscreen, and the visible part is a
   **trapezoid** (about x 16..90 at the top, 2..100 at the bottom). There is no 82/02 instance on this car.
@@ -170,7 +205,7 @@ Results are appended to `hud-tool-result.txt` next to the bat file.
 - Colours: at night the palette changes (white 6 → orange, "black" 7 may show light), so the app redraws the whole
   picture on a gear change instead of masking with black.
 
-## Build from source (Linux/Mac)
+### Build from source (Linux/Mac)
 
 ```
 ./build.sh          # clang + ld.lld, no QNX SDK needed; also runs the tests on the computer
@@ -178,11 +213,11 @@ cp out/libshiftlight.so kit/files/hudsport-worker.so
 cp out/plugin/* kit/files/ ; cp headunit/sport.sh kit/files/
 ```
 
-## Licence
+### Licence
 
 MIT, except `src/slplugin.cpp` (PolyForm Noncommercial 1.0.0) – details in `NOTICE`.
 
-## Simulator (no car needed)
+### Simulator (no car needed)
 
 `sim/` runs the real worker on a computer against a model of the F30's cluster (sizes and answers as measured in the
 car): the HUD picture (120 × 72), M View (the picture moves to the cluster's screen, 176 × 126), the cluster losing its

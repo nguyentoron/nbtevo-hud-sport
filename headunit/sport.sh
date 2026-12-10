@@ -7,21 +7,10 @@
 #   ksh /var/opt/hudsport/sport.sh live [secs]       real revs (MOST 05.00 CD0); gear and mode if the plugin is there
 #   ksh /var/opt/hudsport/sport.sh text 2|3|4|draw   demo with the drive mode on text handle 2 / 3 / 4 or drawn: which
 #                                                    one shows best on your HUD? Then: sport.sh set text <that>
-#   ksh /var/opt/hudsport/sport.sh grid [secs]       a measuring grid: outlines, rulers, colour squares 0..15 (photo it)
-#   ksh /var/opt/hudsport/sport.sh list [secs]       music-list test: big cluster text lines (2,3,4), then surfaces 11,13,14,15,22
-#   ksh /var/opt/hudsport/sport.sh probe [secs]      the other HUD surfaces (handles 7..16), each filled white for 8 s with
-#                                                    1..10 black stripes: where is each one? (photo / video it)
-#   ksh /var/opt/hudsport/sport.sh scan              read-only: the size of every HUD surface (ImageGetSize, 82/00, 82/02)
 #   ksh /var/opt/hudsport/sport.sh clear             the HUD as the BMW navigation leaves it after a route (the undo)
 #   ksh /var/opt/hudsport/sport.sh trace [secs]      every MOST message for a while (to look for other car data)
 #   ksh /var/opt/hudsport/sport.sh kombidemo [a,b] [secs]  the rev screen (demo) in surfaces a,b (default 19,20: 250 x 116,
 #                                                    not on the HUD: on the cluster's screen?) instead of 5,6; kombityre: tyres
-#   ksh /var/opt/hudsport/sport.sh bmp [h,h,..] [secs]  ImageAddBitmap test cards (colour bars + the surface's number)
-#   ksh /var/opt/hudsport/sport.sh grabrle            finds the head unit's picture encoder files (hud-tool 26 copies them)
-#   ksh /var/opt/hudsport/sport.sh bmpvar [h] [secs] the picture's pixel forms one by one on surface h (default 19)
-#   ksh /var/opt/hudsport/sport.sh bmp3 [secs] [hdr]   the picture probe on every surface with header hdr (default 03010000)
-#   ksh /var/opt/hudsport/sport.sh bmpscan [h] [secs]   finds the picture header the cluster takes (surface h, default 5)
-#   ksh /var/opt/hudsport/sport.sh bmpsport <h> [secs]  the rev screen as a bitmap on surface h (demo revs)
 #   ksh /var/opt/hudsport/sport.sh restart           app on, then iDrive restarted (appreset): the HUD surfaces are set up again
 #   ksh /var/opt/hudsport/sport.sh kombilog          the cluster log the worker keeps by itself (this run and the last)
 #   Options before the command:  GEAR=3 MODE=4 (fixed values for live)  BOX=x,y,w,h  SOFT=90 HARD=160
@@ -140,77 +129,18 @@ live)  run sport SL_SECONDS=${2:-600} ;;
 text)
   [ -z "$2" ] && die "usage: sport.sh text 2|3|4|draw"
   run sport SL_DEMO=1 SL_SECONDS=${3:-40} SP_TEXT=$2 ;;
-grid)  run sport SP_GRID=1 SL_SECONDS=${2:-120} ;;
-probe) run sport SP_PROBE=1 SP_EACH=${2:-8} ;;
-colours) run sport SP_COLOURS=1 SP_EACH=${2:-4} ;;
-zones) run sport SP_PROBE=1 SP_HANDLES=16,19,20,5,9,13,22,23,12 SP_EACH=${2:-8} ;;
-watch) run sport SP_WATCH=1 SL_SECONDS=${2:-40} ;;
 rdc) run sport SP_RDC=1 ;;
-tyre) run sport SP_TYRE=1 ;;
 tyredemo) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SL_SECONDS=${2:-30} ;;
-props)
-  echo "searching /opt and /usr/lib for the files that hold car data names (can take a few minutes) ..."
-  find /opt /usr/lib -type f 2>/dev/null | while read f; do grep -l "driving.speedActual" "$f" 2>/dev/null; done > /dev/shmem/hudsport-files
-  echo "files with car data names:"; cat /dev/shmem/hudsport-files
-  files=""; while read f; do files="$files $f"; done < /dev/shmem/hudsport-files
-  [ -z "$files" ] && die "no file holds 'driving.speedActual'"
-  eval "$HMI_ENV SL_MODE=strings SL_FILES=\"$files\" LD_PRELOAD=$DEV/hudsport-worker.so /bin/cat" < /dev/null
-  ;;
-grabrle)
-  # the head unit's own picture encoder (CGVRLE16/32Compressor), so the cluster's 16-bit form can be read from it.
-  # No find on every node (the first try found nothing in seconds): a ksh walk.
-  echo "searching for the files with the picture encoder (several minutes) ..."
-  echo "find: $(which find 2>&1)  grep: $(which grep 2>&1)"
-  : > /tmp/hudsport-rle.list
-  n=0
-  rlewalk() {
-    for f in "$1"/*; do
-      if [ -d "$f" ] && [ ! -L "$f" ]; then
-        rlewalk "$f"
-      elif [ -f "$f" ]; then
-        n=$((n+1))
-        if grep -q RLE16 "$f" 2>/dev/null || grep -q RLE32Compressor "$f" 2>/dev/null; then
-          echo "$f" >> /tmp/hudsport-rle.list; echo "  found: $f"
-        fi
-      fi
-    done
-  }
-  for d in /opt /usr/lib /lib /net/hu-jacinto/opt; do
-    [ -d $d ] || continue
-    echo "  $d ..."; rlewalk $d
-  done
-  echo "$n files read"
-  echo "files:"; while read f; do ls -l "$f"; done < /tmp/hudsport-rle.list
-  [ -s /tmp/hudsport-rle.list ] || die "no file holds the encoder's name"
-  ;;
-grabrlepack)
-  L=""; while read f; do L="$L $f"; done < /tmp/hudsport-rle.list
-  if which tar > /dev/null 2>&1; then tar cf - $L 2>/dev/null; else pax -w $L 2>/dev/null; fi
-  ;;
 extra)
   echo "== extra car data now ($( [ -f /dev/shmem/shiftlight-extra ] && echo /dev/shmem/shiftlight-extra || echo none)):"
   cat /dev/shmem/shiftlight-extra 2>/dev/null
   echo "== the plugin's log, extra lines:"
   grep "extra" $PLOG 2>/dev/null
   ;;
-zone)
-  [ -z "$2" ] && die "usage: sport.sh zone <handle> [secs]"
-  run sport SP_PROBE=1 SP_HANDLES=$2 SP_EACH=${3:-20} ;;
-say)
-  [ -z "$3" ] && die "usage: sport.sh say 2|3|4 TEXT [secs]  (TEXT without spaces; _ = space)"
-  run sport SP_SAY=1 SP_SAY_H=$2 SP_SAY_T=$3 SL_SECONDS=${4:-20} ;;
-list)  run sport SP_PROBE=1 SP_BIGTEXT=1 SP_HANDLES=11,13,14,15,22 SP_EACH=${2:-10} ;;
-scan)  run sport SP_SCAN=1 ;;
 clear) run clear ;;
 trace) run trace SL_SECONDS=${2:-60} SL_RPM=0 ;;
 kombidemo) run sport SL_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
 kombityre) run sport SL_DEMO=1 SP_TYRE_DEMO=1 SP_BUFS=${2:-19,20,16} SL_SECONDS=${3:-40} ;;
-bmp)   run sport SP_BMP=1 SP_EACH=${3:-8} ${2:+SP_HANDLES=$2} ;;
-bmpscan) run sport SP_BMPSCAN=${2:-5} SP_EACH=${3:-10} SP_BMPALL=1 ;;
-bmpvar) run sport SP_BMPVAR=${2:-19} SP_EACH=${3:-6} ${4:+SP_VARS=$4} ${5:+SP_GAP=$5} ;;
-bmp3)  run sport SP_BMP=1 SP_EACH=${2:-8} SP_BMPHDR=${3:-03010000} ;;
-bmpsport) [ -z "$2" ] && die "usage: sport.sh bmpsport <surface> [secs]"
-       run sport SP_BMPSPORT=$2 SL_SECONDS=${3:-30} ;;
 kombilog)
   for f in $P/kombi-log.old.txt $P/kombi-log.txt; do
     echo "== $f ($( [ -f $f ] && wc -l < $f || echo 0) lines)"; cat $f 2>/dev/null

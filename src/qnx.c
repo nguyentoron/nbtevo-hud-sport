@@ -65,15 +65,8 @@ void out(const char *s)
     while (s[n])
         n++;
     if (n) {
-        static int tee_fd = -2; /* SL_TEE=<file>: every line also appended there (a run whose console is not piped) */
         write(1, s, n);
         usb_append(s, n);
-        if (tee_fd == -2) {
-            const char *t = getenv("SL_TEE");
-            tee_fd = t && *t ? open(t, QNX_O_WRONLY | QNX_O_CREAT | QNX_O_APPEND, 0666) : -1;
-        }
-        if (tee_fd >= 0)
-            write(tee_fd, s, n);
     }
 }
 
