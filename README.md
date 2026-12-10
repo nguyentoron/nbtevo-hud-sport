@@ -73,6 +73,7 @@ repo). Trước đó phải cài app ShiftLight như trong phần "Install" bên
 | `thu-toc-do.bat` | Đo thời gian cụm vẽ ảnh (log `drawn X ms`) |
 | `thu-da-giac.bat` | 7 phần, trả lời c/k. Kết quả 08/12: đa giác **chỉ hiện ở vùng 5/6** khi bật panel 1 |
 | `thu-vung-56.bat` | (bỏ, theo quyết định 08/12) |
+| `thu-di-chuyen.bat` | Cách của M View zin: ảnh gửi 1 lần, chỉ dịch chuyển bằng lệnh nhỏ C06 (3 câu hỏi c/k) |
 | `thu-delta.bat` | HUD kiểu M zin: vòng đứng yên, chỉ gửi mảnh nhỏ phần vòng tua đổi (tx 0 rồi tx 1). Chỉ chạy sau khi ghép ảnh được |
 | `thu-kich-thuoc-anh.bat` | Đo tốc độ vẽ ảnh theo số byte, kênh tx 0 / tx 1, và thử ghép ảnh nhỏ lên ảnh lớn (1 câu hỏi c/k) |
 | `thu-ap-suat-lop.bat` | Chỉ đọc dữ liệu 05.00 C00..C3F, tìm áp suất lốp (chạy sau khi lái xe ≥ 2 phút) |

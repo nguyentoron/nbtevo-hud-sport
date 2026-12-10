@@ -30,11 +30,11 @@ if r:
     if 'ANSWER' not in r:
         print('  NOTE: no driver answers in this run (SP_ASK): which phase showed bars is not in this log')
 
-for name in ('thu-kich-thuoc-anh', 'thu-delta'):
+for name in ('thu-kich-thuoc-anh', 'thu-delta', 'thu-di-chuyen'):
     r = last.get(name)
     if r:
         print('== %s (last run)' % name)
-        for l in re.findall(r'(?m)^.*(?:SIZE tx|STACK|delta HUD \(tx).*$', r):
+        for l in re.findall(r'(?m)^.*(?:SIZE tx|STACK|delta HUD \(tx|MOVE ).*$', r):
             print('  ' + l.strip())
         pts = {}
         for m in re.finditer(r'SIZE tx (\d) width +\d+: +(\d+) bytes, sent \d+ ms, sent\+drawn (\d+) ms', r):

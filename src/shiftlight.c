@@ -3624,6 +3624,106 @@ static int run_sport(void)
         dsi_stop();
         return 0;
     }
+    if (env_num("SP_MOVE", 0, 0, 1)) {
+        /* Research 2026-12-10 (owner: "study the factory M view in the firmware and do it its way"). KOMBI 000025A6:
+           the M view is the cluster's own state machines (Logic_TachoHud / TachoShiftLightsHud / GearMHud / Spa2Hud,
+           Hmi*_ReqShow) drawing from its own rev signal - no picture ever travels; the HUDTerminal path is separate
+           ("FadeTerminal" states). The nearest HUDTerminal can come: pictures sent ONCE, then only tiny calls per rev
+           change. The table at 0x64FFC has ImageSetPositionRotation C06 (JayJay3071 car-confirmed on a 6WB: moves the
+           navigation's car marker, payload inst16 x16 y16 i16 i16 0x0064 u16). Does C06 move OUR picture on 20?
+           A the static M picture on 19 + the full lit band (2000..8000) as its own picture on 20: seen? (c/k)
+           B C06 on 20, x = -8 .. -184 in 23 steps (offset form), each waited for: does the band slide? (c/k)
+           C the same with x = 52 - 8 .. (absolute form) (c/k). Answers and acknowledgements logged. */
+        static struct bmp full, piece;
+        u32 bytes = 0, t0;
+        int op, k, form;
+        struct hud_call c[1];
+        g_hud_max = 0x40;
+        g_bmp_nowait = 1, g_bmp_gap = 0, g_bmp_rle16 = 1;
+        g_bmp_hdr[0] = 0x83, g_bmp_hdr[1] = 1, g_bmp_hdr[2] = 1, g_bmp_hdr[3] = 0;
+        g_bmp_seg = 438, g_bmp_tgahdr = -1, g_bmp_raw = 0, g_bmp_geo = 0, g_bmp_tx = 0;
+        clear_hud();
+        hud_vis(&c[0], HUD_FRAME, 0);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 16, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        mh_compose(&full, 0, '4', "SPORT");
+        g_bmp_x = g_bmp_y = 0;
+        op = hud_bitmap_try(19, &full, 1000, &bytes);
+        OUTF("MOVE A: static picture on 19 %s (%u bytes)\n", op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes);
+        {
+            int x, y, x0 = 52, y0 = 20, w = 188, h = 12;
+            mh_compose(&full, 8000, '4', "SPORT");
+            bmp_init(&piece, w, h, 0);
+            for (y = 0; y < h; y++)
+                for (x = 0; x < w; x++) {
+                    u32 v = full.px[(y + y0) * 250 + x + x0];
+                    piece.px[y * w + x] = (v & 0xFFFFFFu) == 0xF4F4F4u || (v >> 16 & 0xFF) > 200 ? v : 0; /* lit only */
+                }
+            g_bmp_x = x0, g_bmp_y = y0;
+            op = hud_bitmap_try(20, &piece, 1000, &bytes);
+            g_bmp_x = g_bmp_y = 0;
+            OUTF("MOVE A: lit band on 20 at %d,%d %s (%u bytes)\n", x0, y0, op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes);
+        }
+        hud_vis(&c[0], 19, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 20, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        (void)hud_drawn(20);
+#define MV_ASK(tag, text) do {                                                                       \
+            g_ans = 0; t0 = now_us();                                                                \
+            OUTF("\n>>> %s\n", text);                                                                \
+            while (!g_stop && !g_ans && now_us() - t0 < 180000000u) { g_alive_us = now_us(); usleep(100000); } \
+            OUTF("MOVE %s ANSWER: %s\n", tag, g_ans == 'c' ? "YES (c)" : g_ans == 'k' ? "NO (k)" : "no answer"); \
+        } while (0)
+        MV_ASK("A", "A: thay hinh M VA dai sang trang day tu 2 den 8 khong?  c / k  (Enter)");
+        for (form = 0; form < 2 && !g_stop; form++) {
+            u32 lat_sum = 0, nok = 0, nbad = 0, lmax = 0;
+            u8 q[14];
+            for (k = 1; k <= 23 && !g_stop; k++) {
+                int dx = -8 * k, xv = form ? 52 + dx : dx;
+                u32 t = now_us();
+                q[0] = 0, q[1] = 20;
+                q[2] = (u8)((u16)xv >> 8), q[3] = (u8)xv;
+                q[4] = 0, q[5] = form ? 20 : 0;
+                q[6] = q[7] = q[8] = q[9] = 0;
+                q[10] = 0x00, q[11] = 0x64;
+                q[12] = q[13] = 0;
+                g_call_done = 0;
+                g_call_fkt = 0xC06;
+                SL_BARRIER();
+                g_call_wait = 1;
+                dsi_send(g_hud, 0x82, 0x00, 0xC06, HUD_OP_CALL, q, 14);
+                while (!g_call_done && now_us() - t < 1000000u)
+                    usleep(2000);
+                g_call_wait = 0;
+                g_alive_us = now_us();
+                if (g_call_done && g_call_op == HUD_OP_RESULTACK) {
+                    u32 l = (now_us() - t) / 1000u;
+                    nok++, lat_sum += l;
+                    if (l > lmax)
+                        lmax = l;
+                } else {
+                    nbad++;
+                    if (nbad <= 2)
+                        OUTF("MOVE %c: C06 x %d answered %s op %x (%02x %02x %02x %02x)\n", form ? 'C' : 'B', xv,
+                             g_call_done ? "" : "NOT", g_call_done ? g_call_op : 0, g_err_p[0], g_err_p[1], g_err_p[2], g_err_p[3]);
+                }
+                while (now_us() - t < 300000u)
+                    usleep(5000);
+            }
+            OUTF("MOVE %c: C06 (%s form) %u acknowledged in %u ms avg %u max, %u not\n", form ? 'C' : 'B',
+                 form ? "absolute" : "offset", nok, nok ? sl_udiv(lat_sum, nok) : 0, lmax, nbad);
+            if (form)
+                MV_ASK("C", "C: lan nay (lan 2) dai sang co TRUOT / NGAN LAI tung buoc khong?  c / k  (Enter)");
+            else
+                MV_ASK("B", "B: dai sang co TRUOT sang trai / NGAN LAI tung buoc (khoang 7 giay) khong?  c / k  (Enter)");
+        }
+#undef MV_ASK
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
     if (env_num("SP_BMPSIZE", 0, 0, 1)) {
         /* Research 2026-12-10: JayJay3071/nbt-android-auto measured ImageAddBitmap on a 6WB as BANDWIDTH-bound - tx 0
            ~7 KB/s (5.7 KB in 830 ms), tx 1 (asynchronous) 15-19 KB/s (7 KB in 360-490 ms). Ours, tx 0: ~4.1-4.4 KB

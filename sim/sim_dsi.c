@@ -410,6 +410,15 @@ static void cluster_call(u16 fkt, const u8 *p, u32 n)
     pthread_mutex_lock(&g_mx);
     switch (fkt) {
     case 0x220: g_s[h].n = 0; free(g_s[h].bmp); g_s[h].bmp = 0; break;
+    case 0xC06: /* ImageSetPositionRotation: modelled as moving the surface's picture (SIM_C06=abs|off; unknown on the car) */
+        if (n >= 6) {
+            int xv = (short)(p[2] << 8 | p[3]), yv = (short)(p[4] << 8 | p[5]);
+            if (getenv("SIM_C06") && !strcmp(getenv("SIM_C06"), "abs"))
+                g_s[h].bx = xv, g_s[h].by = yv;
+            else if (getenv("SIM_C06") && !strcmp(getenv("SIM_C06"), "off"))
+                g_s[h].bx = 52 + xv;
+        }
+        break;
     case 0x21B: if (n >= 3) g_s[h].fill = p[2]; break;
     case 0x204: if (n >= 3) g_s[h].vis = p[2]; break;
     case 0x20E: /* [hide][show] */
