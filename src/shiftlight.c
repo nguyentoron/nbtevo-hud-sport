@@ -2336,6 +2336,9 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
     u32 band_n = 0, band_add = 0, band_redraw = 0, band_ms_sum = 0, band_ms_max = 0, band_bad = 0, t_bmeas = 0,
         bdraw_sum = 0, bdraw_n = 0, bdraw_max = 0, bdraw_miss = 0, band_gap = env_num("SP_BANDGAP", 5, 0, 50) * 1000u;
     u32 t_carf = 0, car_us = env_num("SP_CARMS", 50, 20, 250) * 1000u, tr_seen_p = 1, tr_seen_t = 0;
+    /* the tyre screen after this long stopped (sport-tyre-delay seconds, SP_TYRE_DELAY; 2, was a fixed 5) */
+    u32 tyre_delay_us = 2000000u;
+    int was_moving = 1;
     int l_gcode = -2, band_panel = 0, tseen = 0, hyst = (int)env_num("SP_HYST", 60, 0, 200);
     /* the DELTA HUD (sport-band "d" / SP_DELTA=1, owner 2026-12-10: "like the factory M view, the ring stays, only
        the small part inside changes"): the whole picture once on 19, then for each rev change ONLY the box of band
@@ -2418,6 +2421,13 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 delta = (int)env_num("SP_DELTA", 1, 0, 1);
             if (delta)
                 poly = 0, two = 0;
+            snprintf(pp, sizeof pp, "%s/sport-tyre-delay", g_dir); /* seconds stopped before the tyre screen (0..30) */
+            if (read_small(pp, bb, sizeof bb) > 0 && bb[0] >= '0' && bb[0] <= '9')
+                tyre_delay_us = (u32)sl_text_int(bb, 2) * 1000000u;
+            if (getenv("SP_TYRE_DELAY"))
+                tyre_delay_us = env_num("SP_TYRE_DELAY", 2, 0, 30) * 1000000u;
+            if (tyre_delay_us > 30000000u)
+                tyre_delay_us = 30000000u;
             snprintf(pp, sizeof pp, "%s/sport-tx", g_dir); /* the C05 channel: 0 (default) or 1 (asynchronous) */
             if (!getenv("SP_TX") && read_small(pp, bb, sizeof bb) > 0 && (bb[0] == '0' || bb[0] == '1'))
                 g_bmp_tx = (u32)(bb[0] - '0');
@@ -2623,7 +2633,10 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             }
             if (spd != 0)
                 t_stopped = now;
-            want = K.tyre_mode == 2 || tyre_demo || (K.tyre_mode == 1 && any && spd == 0 && now - t_stopped >= 5000000u);
+            else if (was_moving) /* just stopped: ask the tyres now, not at the next 5 s tick (the screen waited for it) */
+                t_tyre_ask = 0;
+            was_moving = spd != 0;
+            want = K.tyre_mode == 2 || tyre_demo || (K.tyre_mode == 1 && any && spd == 0 && now - t_stopped >= tyre_delay_us);
             if (want) {
                 int same = tyres_on;
                 for (j = 0; j < 4 && same; j++)
@@ -2637,7 +2650,18 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                         hud_send(&c[0], 1000, 0, 0);
                     }
                     mh_tyres(&g_bmp, tp, tt, K.tyre_warn);
-                    op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                    { /* cut to its content like the rev picture (it went whole: 250 x 116), then wait until drawn so
+                         no rev picture queues behind it (owner 2026-12-10: "switching to the tyre screen is laggy") */
+                        int bx = 0, by = 0;
+                        if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
+                            g_bmp_x = bx, g_bmp_y = by;
+                            op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                        } else
+                            op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                        g_bmp_x = g_bmp_y = 0;
+                        if (op == HUD_OP_RESULTACK && sync_on)
+                            (void)hud_drawn(H);
+                    }
                     if (!tyres_on) {
                         snprintf(b, sizeof b, "bitmap HUD: tyre screen %d %d %d %d (bar x 100), %d %d %d %d C, %u ms, %s", tp[0],
                                  tp[1], tp[2], tp[3], tt[0], tt[1], tt[2], tt[3], (now_us() - ts) / 1000u,

@@ -567,3 +567,8 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
   - waits for an answer poll every 2 ms (was 1), the bitmap loop sleeps 8 ms (was 5);
   - worker + simulated cluster in strace, 20 s launch profile: sleeps 3995 -> 3337, file opens 706 -> 430.
   - rendering cost per picture (host, -O2): mh_frame 0.10 ms, crop 0.03 ms, RLE16 0.07 ms - small at ~3 pictures/s.
+- 2026-12-10 15:14 owner: "switching from the rev HUD to the tyre screen is very laggy". Code: the screen waited a
+  fixed 5 s stopped, the tyres were asked only every 5 s (so up to ~10 s), and the tyre picture went uncropped
+  (250 x 116) without waiting for it to be drawn. Now: sport-tyre-delay (default 2 s); the tyres are asked the moment
+  the car stops; the picture is cropped like the rev picture and waited for (no rev picture queues behind it). SIM
+  (tx 1 model 280 ms, car file every ~0.5 s): stop -> tyre screen 2.8 s, moving -> rev picture 0.58 s.
