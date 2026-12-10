@@ -18,7 +18,7 @@ echo.
 echo [2/2] Thay worker, dat kieu bitmap, bat lai HUD. Go mat khau root lan nua.
 echo.>> "%OUT%"
 echo ===== %date% %time%  lenh: cai-hud-bitmap >> "%OUT%"
-ssh %SSHO% %HU% "%PICK% $O /bin/ksh -c 'P=/var/opt/hmi/data/ID5/Plugins/ShiftLight; D=/var/opt/hudsport; [ -d $P ] || { echo chua cai app ShiftLight; exit 1; }; rm -f $P/on; sleep 3; [ -f $D/worker-truoc-bitmap.so ] || cp $P/shiftlight-worker.so $D/worker-truoc-bitmap.so; [ -f $D/layout-truoc-bitmap ] || { cat $P/sport-layout > $D/layout-truoc-bitmap 2>/dev/null || echo > $D/layout-truoc-bitmap; }; cp $D/hudsport-worker-bitmap.so $P/shiftlight-worker.so && chmod 755 $P/shiftlight-worker.so && cp $D/hudsport-worker-bitmap.so $D/hudsport-worker.so && echo b > $P/sport-layout && rm -f $P/sport-band && echo > $P/on && echo DA CAI HUD BITMAP; ls -l $P'" 2>&1 | powershell -NoProfile -Command "$input | Tee-Object -Append -FilePath '%OUT%'"
+ssh %SSHO% %HU% "%PICK% $O /bin/ksh -c 'P=/var/opt/hmi/data/ID5/Plugins/ShiftLight; D=/var/opt/hudsport; [ -d $P ] || { echo chua cai app ShiftLight; exit 1; }; rm -f $P/on; sleep 3; [ -f $D/worker-truoc-bitmap.so ] || cp $P/shiftlight-worker.so $D/worker-truoc-bitmap.so; [ -f $D/layout-truoc-bitmap ] || { cat $P/sport-layout > $D/layout-truoc-bitmap 2>/dev/null || echo > $D/layout-truoc-bitmap; }; cp $D/hudsport-worker-bitmap.so $P/shiftlight-worker.so && chmod 755 $P/shiftlight-worker.so && cp $D/hudsport-worker-bitmap.so $D/hudsport-worker.so && echo b > $P/sport-layout && rm -f $P/sport-band $P/sport-tx && echo > $P/on && echo DA CAI HUD BITMAP; ls -l $P'" 2>&1 | powershell -NoProfile -Command "$input | Tee-Object -Append -FilePath '%OUT%'"
 echo.
 echo Neu HUD chua len: vao My Vehicle - Shift Light, bo tick roi tick lai Shift light.
 pause

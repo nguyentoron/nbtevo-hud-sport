@@ -543,3 +543,14 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
   the polygon band must live on 5/6 (126 x 77, the nav-arrow area). Next: thu-vung-56.bat (SP_P56): 5/6 without
   panel 1, 5/6 next to the M picture (black patch?), a photo of a ruler on 19 + the 5/6 box, and pipelined /
   waited / double-buffer timing on 6.
+- 2026-12-10 14:35-14:37 CAR (thu-di-chuyen, thu-kich-thuoc-anh; engine off; driver's answers):
+  - C06 ImageSetPositionRotation on 20 (offset and absolute forms): all 46 acknowledged (262 ms avg), NOTHING moved.
+  - Pictures do NOT stack on one surface: a small piece at X,Y on 19 replaced the whole M picture (driver: not both).
+    So the delta HUD cannot work. The driver also saw pictures overlap during the two-surface tests and wants ONE
+    surface only (19 or 20).
+  - ImageAddBitmap time vs size, sent + ImageGetSize answered, 3 each:
+    - tx 0: 484 B 375 ms, 1412 B 441, 2640 B 617, 3508 B 728, 4340 B 853 = 289 ms + 0.127 ms/byte (~7.9 KB/s).
+    - **tx 1: 324-336 ms whatever the size** (sent in ~70 ms). If tx 1 pictures are really shown whole, a full
+      picture takes ~330 ms instead of ~850 (2.5x).
+  - Next: thu-tx1.bat (SP_TXCHECK: tx 0 vs tx 1 on 19, then 12 s of revs over tx 1, driver answers).
+    cai-hud-tx1.bat installs the one-surface bitmap HUD with sport-tx 1, only after that test says yes.

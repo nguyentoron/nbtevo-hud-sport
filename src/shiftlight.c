@@ -2443,8 +2443,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             hud_vis(&c[0], (u16)band_h, 1);
             hud_send(&c[0], 1000, 0, 0);
         }
-        snprintf(b, sizeof b, "bitmap HUD: panel 1 %s, 16 emptied and %s, %s", fr ? "shown" : "hidden", s16 ? "shown" : "hidden",
-                 poly ? "picture 19 + the band as a polygon" : two ? "two layers (19 + 20)" : "one picture (19)");
+        snprintf(b, sizeof b, "bitmap HUD: panel 1 %s, 16 emptied and %s, %s, tx %u", fr ? "shown" : "hidden", s16 ? "shown" : "hidden",
+                 poly ? "picture 19 + the band as a polygon" : two ? "two layers (19 + 20)" : "one picture (19)", g_bmp_tx);
         svc_event(b);
     }
     hud_vis(&c[0], H, 1);
@@ -3620,6 +3620,77 @@ static int run_sport(void)
             usleep(100000);
         }
         OUTF("hudsport: text zone %u: %u refused\n", h, g_errors - e0);
+        clear_hud();
+        dsi_stop();
+        return 0;
+    }
+    if (env_num("SP_TXCHECK", 0, 0, 1)) {
+        /* car 2026-12-10 14:36 (thu-kich-thuoc-anh): on tx 1 every picture, 0.5..4.3 KB, was answered drawn in ~335 ms
+           (tx 0: 289 ms + 0.127 ms/byte, 853 ms for 4.3 KB); stacking: NO (a picture replaces the last); C06: acknowledged,
+           nothing moved. Is a tx 1 picture really SHOWN, whole and clean? One surface (19) only, the owner's wish.
+           A tx 0: the M picture, gear 1, band at 3000          (reference)
+           B tx 1: the same with gear 7, band at 6000           seen whole and sharp? (c/k)
+           C tx 1: 12 s of revs sweeping 1000..7500..1000, each picture waited for: smooth and faster? (c/k) */
+        static struct bmp full, crp;
+        u32 bytes = 0, t0;
+        int op, bx = 0, by = 0, n = 0;
+        u32 ms_sum = 0, ms_max = 0, bad = 0;
+        struct hud_call c[1];
+        g_hud_max = 0x40;
+        g_bmp_nowait = 1, g_bmp_gap = 0, g_bmp_rle16 = 1;
+        g_bmp_hdr[0] = 0x83, g_bmp_hdr[1] = 1, g_bmp_hdr[2] = 1, g_bmp_hdr[3] = 0;
+        g_bmp_seg = 438, g_bmp_tgahdr = -1, g_bmp_raw = 0, g_bmp_geo = 0;
+        clear_hud();
+        hud_vis(&c[0], HUD_FRAME, 0);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 16, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        hud_vis(&c[0], 20, 0);
+        hud_send(&c[0], 1000, 0, 0);
+#define TX_PIC(rpm, g, tx) do {                                                         \
+            mh_frame(&full, rpm, g, "SPORT"); g_bmp_tx = tx;                             \
+            if (bmp_crop(&full, &crp, &bx, &by)) { g_bmp_x = bx, g_bmp_y = by; op = hud_bitmap_try(19, &crp, 1000, &bytes); } \
+            else op = hud_bitmap_try(19, &full, 1000, &bytes);                          \
+            g_bmp_x = g_bmp_y = 0;                                                      \
+        } while (0)
+#define TX_ASK(tag, text) do {                                                                       \
+            g_ans = 0; t0 = now_us();                                                                \
+            OUTF("\n>>> %s\n", text);                                                                \
+            while (!g_stop && !g_ans && now_us() - t0 < 180000000u) { g_alive_us = now_us(); usleep(100000); } \
+            OUTF("TX %s ANSWER: %s\n", tag, g_ans == 'c' ? "YES (c)" : g_ans == 'k' ? "NO (k)" : "no answer"); \
+        } while (0)
+        TX_PIC(3000, '1', 0);
+        hud_vis(&c[0], 19, 1);
+        hud_send(&c[0], 1000, 0, 0);
+        OUTF("TX A: tx 0 picture %s (%u bytes), drawn after %d ms\n", op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes, hud_drawn(19));
+        TX_ASK("A", "A (tx 0): thay hinh M, so 1, vong tua den 3?  c / k  (Enter)");
+        t0 = now_us();
+        TX_PIC(6000, '7', 1);
+        OUTF("TX B: tx 1 picture %s (%u bytes), drawn after %d ms\n", op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted", bytes, hud_drawn(19));
+        TX_ASK("B", "B (tx 1): hinh DOI thanh so 7, vong tua den 6, RO NET, DAY DU (khong soc, khong mat)?  c / k  (Enter)");
+        t0 = now_us();
+        while (!g_stop && now_us() - t0 < 12000000u) {
+            int ph = (int)((now_us() - t0) / 1000u % 4000u), rpm = ph < 2000 ? 1000 + ph * 13 / 4 : 7500 - (ph - 2000) * 13 / 4;
+            u32 ts = now_us(), ms;
+            int d;
+            g_alive_us = ts;
+            TX_PIC(rpm, rpm > 5000 ? '3' : '2', 1);
+            d = hud_drawn(19);
+            ms = (now_us() - ts) / 1000u;
+            if (op != HUD_OP_RESULTACK || d < 0)
+                bad++;
+            else {
+                n++, ms_sum += ms;
+                if (ms > ms_max)
+                    ms_max = ms;
+            }
+        }
+        OUTF("TX C: tx 1 sweep: %u pictures shown in 12 s (%u ms avg %u max per picture), %u failed\n", n, n ? sl_udiv(ms_sum, (u32)n) : 0,
+             ms_max, bad);
+        TX_ASK("C", "C (tx 1): vong tua vua chay len xuong co MUOT va NHANH hon truoc, hinh khong loi?  c / k  (Enter)");
+#undef TX_PIC
+#undef TX_ASK
+        g_bmp_tx = 0;
         clear_hud();
         dsi_stop();
         return 0;
