@@ -1,4 +1,4 @@
-# Sport HUD for the BMW F80 M3 (NBT Evo ID6, 6WA cluster, factory HUD)
+# Sport HUD for the BMW F30  (NBT Evo ID6, 6WA M3 cluster, factory HUD)
 
 *English below · [Tiếng Việt ở phần sau](#tiếng-việt)*
 
