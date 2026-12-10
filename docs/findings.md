@@ -558,3 +558,12 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
   12 s of revs over tx 1: 38 pictures, 319 ms avg / 345 max each (sent + drawn), 0 failed, driver: smoother and
   faster, no picture faults (C yes). tx 0 reference: the same picture drawn after 242 ms (ImageGetSize only, after
   sending). Next: cai-hud-tx1.bat (one surface, sport-tx 1), then a drive to confirm with the engine running.
+- 2026-12-10 14:45 CAR (owner, after cai-hud-tx1 and a drive): "very smooth". Then NBT-load work (SIM only, the NBT's
+  own CPU/RAM not yet measured - do-hieu-nang.bat):
+  - hysteresis SP_HYST (60 rpm): idle wobble (820 +-30 rpm, SIM_IDLE) sent 35 pictures in 20 s, now 1; launch lag
+    780 -> 790 ms in the simulator (tx 1 model), no wrong frames;
+  - the app's settings files (6 on flash) read once a second instead of 4 times; navigation is now seen from the
+    car file read every 50 ms (it yields at once);
+  - waits for an answer poll every 2 ms (was 1), the bitmap loop sleeps 8 ms (was 5);
+  - worker + simulated cluster in strace, 20 s launch profile: sleeps 3995 -> 3337, file opens 706 -> 430.
+  - rendering cost per picture (host, -O2): mh_frame 0.10 ms, crop 0.03 ms, RLE16 0.07 ms - small at ~3 pictures/s.

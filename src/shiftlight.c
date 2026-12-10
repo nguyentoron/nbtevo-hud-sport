@@ -789,7 +789,7 @@ static int hud_send(const struct hud_call *c, u32 wait_ms, u32 *sent_us, u32 *la
     if (!wait_ms || g_no_answers)
         return 0;
     while (!g_call_done && now_us() - t < wait_ms * 1000u)
-        usleep(1000);
+        usleep(2000); /* answers take 40..300 ms: 2 ms steps halve the wake-ups (NBT load, audit 2026-12-10) */
     g_call_wait = 0;
     if (!g_call_done)
         return -1;
@@ -2336,7 +2336,7 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
     u32 band_n = 0, band_add = 0, band_redraw = 0, band_ms_sum = 0, band_ms_max = 0, band_bad = 0, t_bmeas = 0,
         bdraw_sum = 0, bdraw_n = 0, bdraw_max = 0, bdraw_miss = 0, band_gap = env_num("SP_BANDGAP", 5, 0, 50) * 1000u;
     u32 t_carf = 0, car_us = env_num("SP_CARMS", 50, 20, 250) * 1000u, tr_seen_p = 1, tr_seen_t = 0;
-    int l_gcode = -2, band_panel = 0, tseen = 0;
+    int l_gcode = -2, band_panel = 0, tseen = 0, hyst = (int)env_num("SP_HYST", 60, 0, 200);
     /* the DELTA HUD (sport-band "d" / SP_DELTA=1, owner 2026-12-10: "like the factory M view, the ring stays, only
        the small part inside changes"): the whole picture once on 19, then for each rev change ONLY the box of band
        pixels that changed, as a small picture at its X,Y over the last (opaque, so a falling band goes dark too).
@@ -2477,7 +2477,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 return SV_ROUTE;
             }
         }
-        if (now - t_poll >= 250000u) {
+        if (now - t_poll >= 1000000u) { /* the app's settings (6 small files on flash): once a second is enough - the
+                                            gear and navigation come from the car file, read every 50 ms below */
             t_poll = now;
             svc_read(cfg);
             if (dev)
@@ -2510,6 +2511,10 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 t_carf = now;
                 if (read_small(SLP_CAR, cb, sizeof cb) > 0)
                     sl_car_parse(&cfg->car, cb);
+                if (cfg->car.v[4] > 0 && !g_force) { /* navigation guidance: yield at once, not at the next settings read */
+                    bmp_layers_off();
+                    return SV_NAV;
+                }
             }
             gear = *fix_gear ? *fix_gear : sp_gear_of(cfg->car.v[2], rpm, cfg->car.v[6], K.ratios, K.gear_est ? K.nratios : 0, gear);
             if (cfg->car.v[2] != l_gcode) { /* every gear code the car sends, as it comes: the F80 DCT mapping from a drive */
@@ -2573,6 +2578,10 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             lit = rpm <= 0 ? 0 : rpm >= MH_SHIFT ? 10000 : (int)sl_udiv((u32)rpm + 40u, 80u) * 80;
         if ((poly || delta) && !style_tv) /* the band in 40-rpm steps (1.2 px), the shift colour as +100000 */
             lit = rpm <= 0 ? 0 : (int)sl_udiv((u32)rpm + 20u, 40u) * 40 + (rpm >= MH_SHIFT ? 100000 : 0);
+        else if (!style_tv && d_lit > 0 && d_lit < 10000 && lit > 0 && lit < 10000 &&
+                 (rpm > d_lit ? rpm - d_lit : d_lit - rpm) < hyst)
+            lit = d_lit; /* hysteresis: idle revs wobbling across an 80-rpm step no longer send a new picture 3 times a
+                            second (MOST and NBT load for nothing); a real change of >= SP_HYST rpm (60) still does */
         { /* the tyre screen (sport-tyres: off | stop (default) | always): asked every 5 s, shown when stopped 5 s */
             int tp[4], tt[4], j, any = 0, spd = demo ? 0 : cfg->car.v[6], want;
             if (K.tyre_mode && g_veh && now - t_tyre_ask >= 5000000u) {
@@ -2973,7 +2982,7 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 svc_log(b);
             }
         }
-        usleep(5000);
+        usleep(8000); /* a turn every 8 ms (was 5): CD0 comes every ~100 ms; fewer wake-ups for the NBT */
     }
 }
 

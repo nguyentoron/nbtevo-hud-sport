@@ -632,6 +632,8 @@ static void *car(void *arg)
         usleep(getenv("SIM_PULL") ? 100000 + (k * 7919 % 21) * 1000 - 10000 : 100000);
         cur_state(st);
         nav = !strcmp(st, "nav");
+        if (getenv("SIM_IDLE")) /* SIM_IDLE=820,30: a steady idle with +-30 rpm of wobble (the hysteresis test) */
+            rpm = atoi(getenv("SIM_IDLE")) + (strchr(getenv("SIM_IDLE"), ',') ? (int)(k * 7919u % 61u) - 30 : 0);
         p[0] = (u8)((rpm * 4) >> 8);
         p[1] = (u8)(rpm * 4);
         if (strcmp(st, "norpm")) /* "norpm": the engine-speed broadcast stops (audit 2026-12-08 tests) */
