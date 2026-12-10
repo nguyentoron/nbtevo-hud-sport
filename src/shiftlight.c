@@ -2344,6 +2344,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
        sent whole again so the cluster's item list stays short. Needs pictures to STACK on one surface - unverified
        on the car until thu-kich-thuoc-anh part 2 answers "c". */
     int delta = 0, d_items = 0, delta_max = (int)env_num("SP_DELTAMAX", 40, 4, 200);
+    static struct bmp shown; /* what the delta HUD has drawn on 19 so far (its own pixels) */
+    int dl_retry = 0;
     u32 t_full = 0, dl_n = 0, dl_bytes = 0, dl_ms = 0, dl_max = 0, dl_full = 0, dl_gear = 0, dl_bad = 0;
     u32 gseen = 0;
 
@@ -2658,6 +2660,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
            picture per SP_BMPMIN ms (200 = 5 a second) and no look-ahead by default until the car's log says more */
         if (delta && !style_tv) {
             int full = !d_static || (d_items >= delta_max && now - t_full >= 3000000u);
+            if (d_static && full)
+                dl_retry = 1; /* a planned refresh: our own pixels only, no emptying (no blank HUD) */
             int r_new = lit >= 100000 ? lit - 100000 : lit, r_old = d_band >= 100000 ? d_band - 100000 : d_band;
             int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0, what = 0, op = HUD_OP_RESULTACK, dr = 0;
             u32 ts = now_us(), ms;
@@ -2678,11 +2682,30 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                     d_band = lit; /* nothing visible changes between these revs */
             }
             if (what) {
-                mh_compose(&g_bmp, r_new, g2, mode_txt);
-                if (what == 1) { /* empty the surface, the whole picture (cut to its content) */
-                    int bx = 0, by = 0;
-                    hud_remove_all(&c[0], H);
-                    hud_send(&c[0], 1000, 0, 0);
+                /* a gear/mode box shows the band as it IS on the HUD (d_band), not the new revs: the band pixels outside
+                   the box are sent by the next rev piece (sim 2026-12-10: rendering it at the new revs and counting the
+                   band as sent left a 7 px hole) */
+                mh_compose(&g_bmp, what == 2 && d_band >= 0 ? r_old : r_new, g2, mode_txt);
+                if (what == 1) { /* the whole picture (cut to its content), OPAQUE so it covers every piece under it */
+                    int bx = 0, by = 0, i2;
+                    /* no RemoveAll before it: the surface stayed empty until the new picture was drawn (~0.7 s blank
+                       every refresh, sim 2026-12-10). Only the first picture of a session, or SP_DELTARESET=1, empties */
+                    /* empty first when the surface may hold something not ours (start, the tyre screen, a yield:
+                       anything that cleared d_static except our own refused piece) - sim 2026-12-10: after the tyre
+                       screen its picture stayed under the band */
+                    int reset = !t_full || !dl_retry || env_num("SP_DELTARESET", 0, 0, 1);
+                    if (reset) {
+                        hud_remove_all(&c[0], H);
+                        hud_send(&c[0], 1000, 0, 0);
+                        bmp_init(&shown, 250, 116, 0);
+                    }
+                    dl_retry = 0;
+                    for (i2 = 0; i2 < 250 * 116; i2++) { /* opaque black only where WE drew before: erases our old
+                                                             pixels, never covers anything of the cluster's own */
+                        u32 nw = g_bmp.px[i2];
+                        g_bmp.px[i2] = nw >> 24 ? nw | 0xFF000000u : shown.px[i2] >> 24 ? 0xFF000000u : 0;
+                        shown.px[i2] = nw >> 24 ? nw : 0;
+                    }
                     if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
                         g_bmp_x = bx, g_bmp_y = by;
                         op = hud_bitmap_try(H, &crop, 1000, &bytes);
@@ -2693,16 +2716,27 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                     dl_full++;
                 } else { /* a piece: the box, x on a multiple of 4, every pixel opaque (black covers the last) */
                     int x, y, w, hh;
-                    bx0 &= ~3;
-                    if (bx1 > 250)
-                        bx1 = 250;
+                    bx0 &= ~3; /* x AND width on multiples of 4: the 6WA reads rows of whole 4-pixel groups (a width of 7
+                                  decoded wrong in the simulator's firmware-exact decoder, 2026-12-10) */
+                    bx1 = (bx1 + 3) & ~3;
+                    if (bx1 > 248)
+                        bx1 = 248;
                     w = bx1 - bx0, hh = by1 - by0;
                     bmp_init(&crop, w, hh, 0);
-                    for (y = 0; y < hh; y++)
-                        for (x = 0; x < w; x++)
-                            crop.px[y * w + x] = g_bmp.px[(y + by0) * 250 + x + bx0] | 0xFF000000u;
+                    for (y = 0; y < hh; y++) /* new pixels opaque; where only the old picture had one: opaque black (it
+                                                goes dark); elsewhere transparent - nothing of the cluster's is covered */
+                        for (x = 0; x < w; x++) {
+                            int at = (y + by0) * 250 + x + bx0;
+                            u32 nw = g_bmp.px[at];
+                            crop.px[y * w + x] = nw >> 24 ? nw | 0xFF000000u : shown.px[at] >> 24 ? 0xFF000000u : 0;
+                            shown.px[at] = nw >> 24 ? nw : 0;
+                        }
                     g_bmp_x = bx0, g_bmp_y = by0;
                     op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                    if (getenv("SP_DELTADBG")) {
+                        snprintf(b, sizeof b, "delta piece %d: %d -> %d box %d,%d-%d,%d %u bytes", what, r_old, r_new, bx0, by0, bx1, by1, bytes);
+                        svc_log(b);
+                    }
                     d_items++;
                     if (what == 2)
                         dl_gear++;
@@ -2714,6 +2748,7 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 if (op != HUD_OP_RESULTACK || dr < 0) {
                     dl_bad++;
                     d_static = 0; /* resend whole next time */
+                    dl_retry = 1;
                     if (++fails >= 5) {
                         snprintf(b, sizeof b, "delta HUD: 5 pictures in a row not taken (last %04x): set up again", bmp_err());
                         svc_event(b);
@@ -2731,7 +2766,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                     dl_max = ms;
                 sends++;
                 ms_sum += ms;
-                d_band = lit;
+                if (what != 2)
+                    d_band = lit;
                 d_lit = lit;
                 d_gear = gear;
                 snprintf(d_mode, sizeof d_mode, "%s", mode_txt);

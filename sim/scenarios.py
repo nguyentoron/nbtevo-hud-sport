@@ -60,5 +60,15 @@ rows = run('0:stop', 14, {'SIM_TYRES': '1'})
 ty = [s for t, s in rows if 'tyre screen' in s]
 check(len(ty) >= 1 and '230 232 240 180' in ty[0], 'tyre screen with the simulated readings: %s' % ty[:1])
 
+# 4. the delta HUD (pictures stacking modelled): mostly small rev pieces, none refused, gear codes still mapped
+rows = run('0:hud,5:gear0,8:hud', 14, {'SIM_STACK': '1', 'SP_DELTA': '1', 'SIM_DRAWMS': '120', 'SIM_BPS': '6900'})
+dl = [s for t, s in rows if s.startswith('delta HUD (tx')]
+m = re.search(r'(\d+) pictures \((\d+) whole, (\d+) gear/mode, (\d+) rev pieces\), (\d+) bytes avg.*?(\d+) not taken', dl[-1] if dl else '')
+check(bool(m), 'delta HUD statistics logged')
+if m:
+    check(int(m.group(4)) > int(m.group(2)), 'more rev pieces than whole pictures (%s)' % m.group(0))
+    check(int(m.group(6)) == 0, 'no picture refused')
+check(any(r[4] == 0 and r[3] == '-' for r in hud(rows)), 'delta: car gear 0 shown as "-"')
+
 print('sim scenarios: %d checks, %d failed' % (checks, fails))
 sys.exit(1 if fails else 0)
