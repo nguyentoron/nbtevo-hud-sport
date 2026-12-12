@@ -14,6 +14,10 @@
                               cuts power before orange can be acted on, test car 2026-11-19) */
 #define SLP_ACT_SCR_REV 25  /* radio "HUD: Vong tua" (the sport HUD; the tyre screen never) */
 #define SLP_ACT_SCR_TYRE 26 /* radio "HUD: Ap suat lop" (the tyre screen always) */
+#define SLP_ACT_STY_M 27     /* radio "Giao dien: M" (sport-style m: the M band) */
+#define SLP_ACT_STY_CURVE 28 /* radio "Giao dien: Duong cong" (sport-style curve: the S band, 2026-12-12) */
+#define SLP_MODEL_STY_M 57
+#define SLP_MODEL_STY_CURVE 58
 #define SLP_MODEL_SCR_REV 55
 #define SLP_MODEL_SCR_TYRE 56
 #define SLP_MODEL_ON 51

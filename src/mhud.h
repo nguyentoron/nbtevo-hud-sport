@@ -8,6 +8,9 @@
 #define SL_MHUD_H
 #include "bitmap.h"
 #define MH_SHIFT 7200
+/* the HUD styles (sport-style: m | curve), chosen in the iDrive menu or by chon-giao-dien.bat */
+enum { MH_STYLE_M, MH_STYLE_CURVE, MH_STYLE_N };
+void mh_curve(struct bmp *b, int rpm, char gear, const char *mode);
 void mh_frame(struct bmp *b, int rpm, char gear, const char *mode);
 /* part 1: all but the lit band; part 2: the lit band only (two layers: 19 static, 20 the band) */
 void mh_part(struct bmp *b, int rpm, char gear, const char *mode, int part);

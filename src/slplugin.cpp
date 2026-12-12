@@ -394,6 +394,39 @@ int readScr() {
   return n > 0 && b[0] == 'a' ? 1 : 0;
 }
 
+// which HUD style: the M band or the S curve (SLP_DIR/sport-style: m | curve; none = m); the worker reads it each second
+int g_sty;  // 0 m, 1 curve
+void showSty() {
+  g_app->updateModel(SLP_MODEL_STY_M, g_sty == 0);
+  g_app->updateModel(SLP_MODEL_STY_CURVE, g_sty == 1);
+}
+void setSty(int k) {
+  char p[160];
+  g_sty = k;
+  dirFile(p, sizeof p, "sport-style");
+  writeText(p, k ? "curve\n" : "m\n", k ? 6 : 2);
+  showSty();
+  logLine(k ? "menu: HUD style = curve" : "menu: HUD style = m");
+}
+bool onStyM(void *, const bmw::Parcel &) {
+  setSty(0);
+  return true;
+}
+bool onStyCurve(void *, const bmw::Parcel &) {
+  setSty(1);
+  return true;
+}
+int readSty() {
+  char p[160], b[8];
+  dirFile(p, sizeof p, "sport-style");
+  int fd = open(p, O_RDONLY);
+  if (fd < 0)
+    return 0;
+  long n = read(fd, b, sizeof b);
+  close(fd);
+  return n > 0 && (b[0] == 'c' || b[0] == '1') ? 1 : 0;
+}
+
 void showRpm() {
   for (int j = 0; j < SLP_RPM_N; j++)  // the HMI does not switch a plugin's radio buttons itself
     g_app->updateModel(SLP_MODEL_RPM0 + j, j == g_rpmIdx);
@@ -710,12 +743,16 @@ bool appOnInit(bmw::PluginApp *self) {
     addAction(self, SLP_ACT_RPM0 + k, rpm[k]);
   addAction(self, SLP_ACT_SCR_REV, onScrRev);
   addAction(self, SLP_ACT_SCR_TYRE, onScrTyre);
+  addAction(self, SLP_ACT_STY_M, onStyM);
+  addAction(self, SLP_ACT_STY_CURVE, onStyCurve);
   bool ok = self->onInit();  // non-virtual call = the base implementation
   self->updateModel(SLP_MODEL_ON, g_on);
   self->updateModel(SLP_MODEL_SPORT, g_sport);
   showRpm();
   g_scr = readScr();
   showScr();
+  g_sty = readSty();
+  showSty();
   logLine(ok ? "onInit: handlers registered, base onInit ok" : "onInit: handlers registered, base onInit FAILED");
   subscribeCar();
   return ok;

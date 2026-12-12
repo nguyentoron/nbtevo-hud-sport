@@ -60,5 +60,12 @@ rows = run('0:stop', 14, {'SIM_TYRES': '1'})
 ty = [s for t, s in rows if 'tyre screen' in s]
 check(len(ty) >= 1 and '230 232 240 180' in ty[0], 'tyre screen with the simulated readings: %s' % ty[:1])
 
+# 4. the curve style (sport-style curve / SP_STYLE): set up with it, every picture accepted
+rows = run('0:hud', 8, {'SP_STYLE': 'curve', 'SIM_PULL': '1', 'SP_TX': '1'})
+check(any('style curve' in s for t, s in rows), 'the curve style was set up')
+h = [s for t, s in rows if 'pictures (' in s]
+m = re.search(r'(\d+) pictures \((\d+) accepted\)', h[-1]) if h else None
+check(m and int(m.group(1)) >= 5 and m.group(1) == m.group(2), 'curve pictures sent and all accepted: %s' % (h[-1:]))
+
 print('sim scenarios: %d checks, %d failed' % (checks, fails))
 sys.exit(1 if fails else 0)

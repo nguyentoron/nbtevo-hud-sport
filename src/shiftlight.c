@@ -2261,6 +2261,20 @@ static void bmp_layers_off(void)
     hud_send(&c, 1000, 0, 0);
 }
 
+/* the HUD style (sport-style: "m" the M band, "curve" the S band; written by the iDrive menu or chon-giao-dien.bat;
+   SP_STYLE overrides): read with the settings, once a second, so a new choice shows without a restart */
+static int bmp_style(void)
+{
+    char pp[200], bb[16];
+    const char *e = getenv("SP_STYLE");
+    if (e && *e)
+        return e[0] == 'c' || e[0] == '1' ? MH_STYLE_CURVE : MH_STYLE_M;
+    snprintf(pp, sizeof pp, "%s/sport-style", g_dir);
+    if (read_small(pp, bb, sizeof bb) > 0 && (bb[0] == 'c' || bb[0] == '1'))
+        return MH_STYLE_CURVE;
+    return MH_STYLE_M;
+}
+
 static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
 {
     struct sp_cfg K;
@@ -2296,6 +2310,7 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
     int was_moving = 1;
     int l_gcode = -2, tseen = 0, hyst = (int)env_num("SP_HYST", 60, 0, 200);
     u32 gseen = 0;
+    int style = bmp_style();
 
     sp_read_cfg(&K);
     svc_read(cfg);
@@ -2367,8 +2382,8 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
         hud_send(&c[0], 1000, 0, 0);
         hud_vis(&c[0], 16, s16);
         hud_send(&c[0], 1000, 0, 0);
-        snprintf(b, sizeof b, "bitmap HUD: panel 1 %s, 16 emptied and %s, one picture (19), tx %u", fr ? "shown" : "hidden",
-                 s16 ? "shown" : "hidden", g_bmp_tx);
+        snprintf(b, sizeof b, "bitmap HUD: panel 1 %s, 16 emptied and %s, one picture (19), tx %u, style %s",
+                 fr ? "shown" : "hidden", s16 ? "shown" : "hidden", g_bmp_tx, style == MH_STYLE_CURVE ? "curve" : "m");
         svc_event(b);
     }
     hud_vis(&c[0], H, 1);
@@ -2419,6 +2434,15 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
             if (!demo) {
                 mode_v = fix_mode >= 0 ? fix_mode : cfg->car.v[0];
                 mode_txt = sp_mode_text(&K, mode_v);
+            }
+            {
+                int st = bmp_style();
+                if (st != style) { /* a new style chosen: the next picture is the new one (it replaces the old) */
+                    style = st;
+                    d_lit = -1;
+                    snprintf(b, sizeof b, "bitmap HUD: style %s", style == MH_STYLE_CURVE ? "curve" : "m");
+                    svc_event(b);
+                }
             }
         }
         if (demo) {
@@ -2608,11 +2632,15 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 /* one picture: the static part (smooth) and the lit band (crisp, fewer bytes), cut to the drawn box -
                    placed at X, Y (the engine-off photo 09:31 showed the cut picture in its right place) */
                 int r = lit >= 10000 ? rpm : lit, bx = 0, by = 0, i2;
-                mh_part(&g_bmp, r, gear ? gear : '-', mode_txt, 1); /* r: the gear red at the shift */
-                mh_part(&lay, r, gear ? gear : '-', mode_txt, 2);
-                for (i2 = 0; i2 < 250 * 116; i2++)
-                    if (lay.px[i2] >> 24)
-                        g_bmp.px[i2] = lay.px[i2];
+                if (style == MH_STYLE_CURVE)
+                    mh_curve(&g_bmp, r, gear ? gear : '-', mode_txt);
+                else {
+                    mh_part(&g_bmp, r, gear ? gear : '-', mode_txt, 1); /* r: the gear red at the shift */
+                    mh_part(&lay, r, gear ? gear : '-', mode_txt, 2);
+                    for (i2 = 0; i2 < 250 * 116; i2++)
+                        if (lay.px[i2] >> 24)
+                            g_bmp.px[i2] = lay.px[i2];
+                }
                 if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
                     g_bmp_x = bx, g_bmp_y = by;
                     op = hud_bitmap_try(H, &crop, 1000, &bytes);

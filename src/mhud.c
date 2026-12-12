@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "mhud.h"
 #include "mhud_data.h"
+#include "mhud_curve.h"
 #include "sltypes.h"
 
 #define MH_WHITE 0xF4F4F4u
@@ -116,6 +117,75 @@ void mh_part(struct bmp *b, int rpm, char gear, const char *mode, int part)
     }
     if (mode && *mode) /* the mode right of the gear, small, red, its foot on the gear's */
         text(b, mh_txt, NF(mh_txt), mode, 82, 81, 2, MH_RED, 0);
+}
+
+/* the "curve" style (owner's photo 2026-12-12): an S-shaped band from bottom left (0) to top right (8,000 rpm), thin
+   to thick, filled white up to the revs, dark grey beyond, red stripes from the shift point; a white top edge with a
+   tick every 500 rpm and a label every 1,000; the gear big at the bottom right (green N), the mode left of it */
+#define MC_UNLIT 0x3C3C3Cu
+#define MC_FILL 0xEDEDEDu
+#define MC_GREEN 0xB4E05Au
+static void mc_px(struct bmp *b, int x, int y, u32 c, int a)
+{
+    blend(b, x, y, c, a > 255 ? 255 : a);
+}
+
+void mh_curve(struct bmp *b, int rpm, char gear, const char *mode)
+{
+    int x, y, shift = rpm >= MH_SHIFT, j;
+    bmp_init(b, 250, 116, 0);
+    for (x = MC_X0; x <= MC_X1; x++) {
+        int t16 = mc_top[x], b16 = mc_bot[x], r = mc_r[x] * 40, lit = rpm > 0 && r <= rpm;
+        u32 c;
+        for (y = (t16 >> 4) - 1; y <= (b16 >> 4) + 1; y++) {
+            int y0 = y << 4, y1 = y0 + 16, lo = y0 > t16 ? y0 : t16, hi = y1 < b16 ? y1 : b16, cov = hi - lo;
+            if (cov <= 0)
+                continue;
+            if (lit)
+                c = shift ? MH_RED : MC_FILL;
+            else if (r >= MH_SHIFT)
+                c = (((x << 1) + y) & 7) < 4 ? MH_RED : MC_UNLIT;
+            else
+                c = MC_UNLIT;
+            mc_px(b, x, y, c, cov << 4);
+            { /* the top edge: 2 px of white along the band's top */
+                int e0 = t16, e1 = t16 + 32, elo = y0 > e0 ? y0 : e0, ehi = y1 < e1 ? y1 : e1;
+                if (ehi > elo && !(lit && shift))
+                    mc_px(b, x, y, MH_WHITE, (ehi - elo) << 4);
+            }
+        }
+    }
+    for (j = 1; j <= 16; j++) { /* ticks every 500 rpm, labels every 1,000 */
+        int k = j * 500, xk = MC_X0, ty, len = (j & 1) ? 3 : 6;
+        while (xk < MC_X1 && mc_r[xk] * 40 < k)
+            xk++;
+        ty = mc_top[xk] >> 4;
+        for (y = ty - len; y < ty; y++) {
+            mc_px(b, xk, y, MH_WHITE, 255);
+            mc_px(b, xk - 1, y, MH_WHITE, 120);
+        }
+        if (!(j & 1)) {
+            const struct mhglyph *g = find(mh_lab, NF(mh_lab), (char)('0' + (j >> 1)));
+            if (g)
+                draw(b, g, xk - (g->w >> 1), ty - len - 2 - g->h, k >= MH_SHIFT + 800 ? MH_RED : MH_WHITE);
+        }
+    }
+    { /* 0 at the foot */
+        const struct mhglyph *g = find(mh_lab, NF(mh_lab), '0');
+        if (g)
+            draw(b, g, MC_X0, (mc_top[MC_X0] >> 4) - 4 - g->h, MH_WHITE);
+    }
+    {
+        const struct mhglyph *g = find(mh_big, NF(mh_big), gear ? gear : '-');
+        if (!g)
+            g = find(mh_big, NF(mh_big), '-');
+        if (g)
+            draw(b, g, 208 - (g->w >> 1), 68, shift ? MH_RED : gear == 'N' ? MC_GREEN : MH_WHITE);
+    }
+    if (mode && *mode) {
+        int w = text(b, mh_txt, NF(mh_txt), mode, 0, 0, 2, 0, 1);
+        text(b, mh_txt, NF(mh_txt), mode, 188 - w, 99, 2, MH_RED, 0);
+    }
 }
 
 void mh_frame(struct bmp *b, int rpm, char gear, const char *mode)

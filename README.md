@@ -95,6 +95,13 @@ time (`SIM_DRAWMS`, `SIM_BPS`), rev profiles (`SIM_PULL`, `SIM_IDLE`) and script
 > ⚠️ Test while **parked**. Keep `bo-hud-bitmap.bat` and SSH at hand. The app only reads car data and draws through
 > the HUDTerminal: it never writes to engine, gearbox, DSC or TPMS.
 
+### HUD styles (2026-12-12)
+
+Two styles for the rev HUD: `m` (the M band, default) and `curve` (an S-shaped band rising to the right, gear at the
+bottom right; preview `docs/hud-style-curve.png`). Pick one with `kit-f80/chon-giao-dien.bat`, or in iDrive
+(My Vehicle → Shift Light → "Giao dien: M / Duong cong") after `kit-f80/cai-menu-giao-dien.bat` and an iDrive restart.
+The HUD changes within about a second. The curve style is simulator-tested only so far and is meant for tx 1.
+
 ## Tiếng Việt
 
 Ứng dụng chạy trên đầu NBT Evo (QNX). Nó vẽ HUD kiểu BMW M lên HUD zin thông qua HUDTerminal của cụm đồng hồ
@@ -149,6 +156,14 @@ Xem bảng file ở phần English. Tóm tắt:
 > áp suất lốp.
 
 ---
+
+### Giao diện HUD (12/12/2026)
+
+Hai giao diện vòng tua: `m` (thanh M, mặc định) và `curve` (dải cong chữ S đi lên bên phải, số ở góc dưới phải; ảnh
+mẫu `docs/hud-style-curve.png`). Chọn bằng `kit-f80/chon-giao-dien.bat`, hoặc trong iDrive (My Vehicle → Shift Light →
+"Giao dien: M / Duong cong") sau khi chạy `kit-f80/cai-menu-giao-dien.bat` và khởi động lại iDrive. HUD đổi trong
+khoảng 1 giây. Giao diện cong mới thử trên giả lập, dùng với tx 1.
+
 
 ## Earlier version: vector HUD for the F30 (`kit/`)
 

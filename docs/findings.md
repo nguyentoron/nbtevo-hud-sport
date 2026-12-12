@@ -572,3 +572,23 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
   (250 x 116) without waiting for it to be drawn. Now: sport-tyre-delay (default 2 s); the tyres are asked the moment
   the car stops; the picture is cropped like the rev picture and waited for (no rev picture queues behind it). SIM
   (tx 1 model 280 ms, car file every ~0.5 s): stop -> tyre screen 2.8 s, moving -> rev picture 0.58 s.
+
+## 2026-12-12 — a second HUD style: "curve" (choosable)
+
+- From the owner's photo (a sports-bike dash): an S-shaped rev band from bottom left (0) to top right (8,000 rpm),
+  thin to thick, filled white up to the revs, dark grey beyond, red stripes from the shift point (7,200), all red at
+  the shift; white top edge with ticks every 500 rpm and labels every 1,000; the gear big at the bottom right (N
+  green), the mode left of it. `mh_curve()` in src/mhud.c, band per column from design/gen_mhud_curve.py
+  (src/mhud_curve.h); preview docs/hud-style-curve.png (colours cut to the car's 16 bits).
+- Chosen by the file `sport-style` in the plugin folder (`m` default, `curve`); the worker reads it once a second, so
+  the HUD changes within ~1 s, no restart. Written by kit-f80/chon-giao-dien.bat, or by two new radio buttons in
+  My Vehicle → Shift Light ("Giao dien: M", "Giao dien: Duong cong"; actions 27/28, models 57/58) once
+  kit-f80/cai-menu-giao-dien.bat has put the new libShiftLight.so and ShiftLight.xml in (old ones kept in
+  /var/opt/hudsport/menu-truoc/, bo-menu-giao-dien.bat puts them back; files swapped by rename, never overwritten
+  while loaded). SP_STYLE overrides the file.
+- SIMULATOR ONLY: the switch m → curve mid-drive shows in the next picture (event "bitmap HUD: style curve"); curve
+  pictures all accepted (sim/scenarios.py check 4).
+- NOT YET ON THE CAR: a curve picture is ~5.8–6.9 KB RLE16 against ~3.6 KB for the M band (the slanted band spans
+  ~80 rows). tx 1 took ~320–336 ms whatever the size in the sizes measured so far, which were smaller; whether a
+  7 KB picture keeps that is to be read from the log ("sent ... ms avg"). With tx 0 it would be ~1.1 s a picture:
+  the curve style is for tx 1 only.
