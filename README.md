@@ -102,6 +102,24 @@ bottom right; preview `docs/hud-style-curve.png`). Pick one with `kit-f80/chon-g
 (My Vehicle → Shift Light → "Giao dien: M / Duong cong") after `kit-f80/cai-menu-giao-dien.bat` and an iDrive restart.
 The HUD changes within about a second. The curve style is simulator-tested only so far and is meant for tx 1.
 
+| Revs: curve (top four) and M (bottom) | Oil and coolant |
+| --- | --- |
+| ![HUD styles](docs/hud-style-curve.png) | ![Oil and coolant](docs/hud-temps.png) |
+
+### Oil and coolant screen (2026-12-12)
+
+A third HUD screen: **OIL** (50–150 °C) and **COOLANT** (50–130 °C), each with its value, a bar filled red up to the
+value with a pointer, an orange-to-red hot end and the scale under it (preview `docs/hud-temps.png`). The value turns
+red from 130 °C oil / 115 °C coolant; "--" and an empty bar when the car sends nothing.
+
+- **Choose it:** iDrive → My Vehicle → Shift Light → "HUD: Nhiet do dau/nuoc" (after `kit-f80/cai-menu-giao-dien.bat`
+  and an iDrive restart), or option 3 of `kit-f80/chon-giao-dien.bat`. "HUD: Vong tua" goes back to the revs.
+- **Source:** the CDS property `engine.temperature` (`{"temperature":{"engine":94,"oil":111}}`), as MGD4096's Gauge App
+  reads it on NBT Evo / EntryNav2. `engine` is taken as the coolant. An oil value of 0 beside a warm coolant is shown
+  as unknown (a start-up placeholder).
+- **Status:** simulator only. Whether this car's NBT publishes `engine.temperature` to the plugin, and whether
+  `engine` is the coolant, is still to be checked: the plugin logs the first raw values, compare them with iDrive.
+
 ## Tiếng Việt
 
 Ứng dụng chạy trên đầu NBT Evo (QNX). Nó vẽ HUD kiểu BMW M lên HUD zin thông qua HUDTerminal của cụm đồng hồ
@@ -163,6 +181,21 @@ Hai giao diện vòng tua: `m` (thanh M, mặc định) và `curve` (dải cong 
 mẫu `docs/hud-style-curve.png`). Chọn bằng `kit-f80/chon-giao-dien.bat`, hoặc trong iDrive (My Vehicle → Shift Light →
 "Giao dien: M / Duong cong") sau khi chạy `kit-f80/cai-menu-giao-dien.bat` và khởi động lại iDrive. HUD đổi trong
 khoảng 1 giây. Giao diện cong mới thử trên giả lập, dùng với tx 1.
+
+### Màn nhiệt độ dầu và nước làm mát (12/12/2026)
+
+Màn HUD thứ ba: **OIL** (50–150 °C) và **COOLANT** (50–130 °C), mỗi dòng có số nhiệt độ, thanh đỏ chạy tới giá trị kèm
+vạch chỉ, đoạn cuối chuyển cam sang đỏ và thang đo bên dưới (ảnh mẫu `docs/hud-temps.png`). Số chuyển đỏ khi dầu từ
+130 °C, nước từ 115 °C; hiện "--" và thanh trống khi xe không gửi dữ liệu.
+
+- **Cách chọn:** iDrive → My Vehicle → Shift Light → "HUD: Nhiet do dau/nuoc" (sau khi chạy
+  `kit-f80/cai-menu-giao-dien.bat` và khởi động lại iDrive), hoặc lựa chọn 3 trong `kit-f80/chon-giao-dien.bat`.
+  Chọn "HUD: Vong tua" để quay lại vòng tua.
+- **Nguồn dữ liệu:** thuộc tính CDS `engine.temperature` (`{"temperature":{"engine":94,"oil":111}}`), giống Gauge App
+  của MGD4096 trên NBT Evo / EntryNav2. `engine` được hiểu là nhiệt độ nước. Dầu báo 0 khi nước đã nóng được coi là
+  chưa có số (giá trị tạm lúc khởi động).
+- **Tình trạng:** mới thử trên giả lập. Chưa xác nhận xe này có gửi `engine.temperature` cho plugin không, và
+  `engine` có đúng là nước làm mát không: plugin ghi các giá trị thô đầu tiên vào log, so với số trong iDrive.
 
 
 ## Earlier version: vector HUD for the F30 (`kit/`)
