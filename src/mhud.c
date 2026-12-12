@@ -188,6 +188,112 @@ void mh_curve(struct bmp *b, int rpm, char gear, const char *mode)
     }
 }
 
+/* the temperature screen (owner's photo 2026-12-12): OIL and COOLANT, each a label, the value in C at the right, a bar
+   (oil 50..150, coolant 50..130) red up to the value with a pointer, pale yellow beyond turning orange and red at the
+   hot end, and the scale under it. Unknown: "--" and the bar empty. */
+static const unsigned char t5x7[][8] = { /* c, then 7 rows of 5 bits */
+    { 'O', 14, 17, 17, 17, 17, 17, 14 }, { 'I', 14, 4, 4, 4, 4, 4, 14 },   { 'L', 16, 16, 16, 16, 16, 16, 31 },
+    { 'C', 14, 17, 16, 16, 16, 17, 14 }, { 'A', 14, 17, 17, 31, 17, 17, 17 }, { 'N', 17, 25, 21, 19, 17, 17, 17 },
+    { 'T', 31, 4, 4, 4, 4, 4, 4 },       { 'D', 30, 17, 17, 17, 17, 17, 30 }, { 'U', 17, 17, 17, 17, 17, 17, 14 },
+    { 'W', 17, 17, 17, 21, 21, 27, 17 }, { 'E', 31, 16, 16, 30, 16, 16, 31 }, { 'R', 30, 17, 17, 30, 20, 18, 17 },
+};
+static int t5_text(struct bmp *b, const char *s, int x, int y, u32 c) /* 2x: 10 x 14 a letter, 2 px apart */
+{
+    int x0 = x;
+    for (; *s; s++) {
+        unsigned i;
+        for (i = 0; i < sizeof t5x7 / sizeof t5x7[0]; i++)
+            if (t5x7[i][0] == (unsigned char)*s) {
+                int r, k;
+                for (r = 0; r < 7; r++)
+                    for (k = 0; k < 5; k++)
+                        if (t5x7[i][1 + r] & (16 >> k))
+                            bmp_rect(b, x + k * 2, y + r * 2, x + k * 2 + 2, y + r * 2 + 2, 0xFF000000u | c);
+                break;
+            }
+        x += 12;
+    }
+    return x - x0;
+}
+
+static u32 mix(u32 a, u32 c, int k) /* k 0..256 from a to c */
+{
+    u32 r = (((a >> 16) & 255) * (256 - k) + ((c >> 16) & 255) * k) >> 8;
+    u32 g = (((a >> 8) & 255) * (256 - k) + ((c >> 8) & 255) * k) >> 8;
+    u32 bl = ((a & 255) * (256 - k) + (c & 255) * k) >> 8;
+    return r << 16 | g << 8 | bl;
+}
+
+#define MT_RED 0xE8452Au
+#define MT_PALE 0xE6DCA0u
+#define MT_ORANGE 0xF09A3Cu
+static void num(char *o, int v) /* -99..999 */
+{
+    int n = 0;
+    if (v < 0)
+        o[n++] = '-', v = -v;
+    if (v >= 100)
+        o[n++] = (char)('0' + dig((u32)v, 100u));
+    if (v >= 10)
+        o[n++] = (char)('0' + dig((u32)v, 10u));
+    o[n++] = (char)('0' + dig((u32)v, 1u));
+    o[n] = 0;
+}
+
+static void gauge(struct bmp *b, int y, const char *label, int t, int lo, int mid, int hi, int hot)
+{
+    const int x0 = 14, x1 = 236, w = x1 - x0, bt = y + 28, bb = y + 37;
+    int x, known = t > -100, vx = x0, k, hotv = known && t >= hot;
+    char s[8];
+    t5_text(b, label, x0, y + 4, MH_WHITE);
+    if (known) {
+        int c = t < lo ? lo : t > hi ? hi : t;
+        vx = x0 + (int)sl_udiv((u32)((c - lo) * w), (u32)(hi - lo));
+        num(s, t);
+    } else
+        s[0] = '-', s[1] = '-', s[2] = 0;
+    { /* the value, right-aligned before the degree sign and C */
+        int tw = text(b, mh_mid, NF(mh_mid), s, 0, 0, 2, 0, 1);
+        text(b, mh_mid, NF(mh_mid), s, 218 - tw, y + 2, 2, hotv ? MH_RED : MH_WHITE, 0);
+        bmp_rect(b, 222, y + 3, 226, y + 4, 0xFF000000u | MH_WHITE); /* the degree sign, a small square ring */
+        bmp_rect(b, 222, y + 6, 226, y + 7, 0xFF000000u | MH_WHITE);
+        bmp_rect(b, 222, y + 3, 223, y + 7, 0xFF000000u | MH_WHITE);
+        bmp_rect(b, 225, y + 3, 226, y + 7, 0xFF000000u | MH_WHITE);
+        draw(b, find(mh_lab, NF(mh_lab), 'C'), 228, y + 3, MH_WHITE);
+    }
+    for (x = x0; x < x1; x++) {
+        u32 c;
+        if (known && x < vx)
+            c = MT_RED;
+        else {
+            /* pale, then orange and red at the hot end in 8-px steps (whole runs: a small picture) */
+            k = (int)sl_udiv((u32)(((x - x0) & ~7) * 256), (u32)w);
+            c = k < 180 ? MT_PALE : k < 230 ? mix(MT_PALE, MT_ORANGE, (k - 172) * 4) : mix(MT_ORANGE, MT_RED, (k - 222) * 7 > 256 ? 256 : (k - 222) * 7);
+        }
+        bmp_rect(b, x, bt, x + 1, bb, 0xFF000000u | c);
+    }
+    if (known) /* the pointer: 3 px, from above the bar to its foot */
+        bmp_rect(b, vx - 1, bt - 3, vx + 2, bb, 0xFF000000u | (hotv ? MH_RED : MH_WHITE));
+    {
+        int vals[3], xs[3], i;
+        vals[0] = lo, vals[1] = mid, vals[2] = hi;
+        xs[0] = x0, xs[1] = x0 + (int)sl_udiv((u32)((mid - lo) * w), (u32)(hi - lo)), xs[2] = x1;
+        for (i = 0; i < 3; i++) {
+            int tw;
+            num(s, vals[i]);
+            tw = text(b, mh_lab, NF(mh_lab), s, 0, 0, 1, 0, 1);
+            text(b, mh_lab, NF(mh_lab), s, i == 0 ? xs[i] : i == 1 ? xs[i] - (tw >> 1) : xs[i] - tw, bb + 3, 1, MH_WHITE, 0);
+        }
+    }
+}
+
+void mh_temps(struct bmp *b, int coolant, int oil)
+{
+    bmp_init(b, 250, 116, 0);
+    gauge(b, 2, "OIL", oil, 50, 100, 150, 130);
+    gauge(b, 60, "COOLANT", coolant, 50, 90, 130, 115);
+}
+
 void mh_frame(struct bmp *b, int rpm, char gear, const char *mode)
 {
     mh_part(b, rpm, gear, mode, 0);

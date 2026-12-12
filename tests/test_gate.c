@@ -43,6 +43,12 @@ int main(void)
     CHECK(c.v[2] == 7 && c.v[0] == -1, "no newline at the end");
     sl_car_parse(&c, "modes 4\nmode35upx 2\n");
     CHECK(c.v[0] == -1 && c.v[1] == -1, "other words are not properties");
+    sl_car_parse(&c, "mode 3\ncoolant 94\noil 111\n");
+    CHECK(c.v[7] == 94 && c.v[8] == 111, "temperatures %d %d", c.v[7], c.v[8]);
+    sl_car_parse(&c, "mode 3\ncoolant -1\n");
+    CHECK(c.v[7] == -1 && c.v[8] == SL_TEMP_NONE, "-1 C is a temperature, a missing line is none (%d %d)", c.v[7], c.v[8]);
+    sl_car_parse(&c, "oils 50\n");
+    CHECK(c.v[8] == SL_TEMP_NONE, "oils is not oil");
 
     /* the map */
     sl_map_parse(&m, "# found 2026-11-xx\nmode35up 3 4\ngear 5 6 7\n");

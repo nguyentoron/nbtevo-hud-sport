@@ -18,6 +18,8 @@
 #define SLP_ACT_STY_CURVE 28 /* radio "Giao dien: Duong cong" (sport-style curve: the S band, 2026-12-12) */
 #define SLP_MODEL_STY_M 57
 #define SLP_MODEL_STY_CURVE 58
+#define SLP_ACT_SCR_TEMP 29  /* radio "HUD: Nhiet do dau/nuoc" (sport-temps on: oil and coolant, 2026-12-12) */
+#define SLP_MODEL_SCR_TEMP 59
 #define SLP_MODEL_SCR_REV 55
 #define SLP_MODEL_SCR_TYRE 56
 #define SLP_MODEL_ON 51

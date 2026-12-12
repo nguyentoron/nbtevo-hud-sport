@@ -67,5 +67,20 @@ h = [s for t, s in rows if 'pictures (' in s]
 m = re.search(r'(\d+) pictures \((\d+) accepted\)', h[-1]) if h else None
 check(m and int(m.group(1)) >= 5 and m.group(1) == m.group(2), 'curve pictures sent and all accepted: %s' % (h[-1:]))
 
+# 5. the temperature screen (sport-temps on / SP_TEMPS): values shown and followed; the oil-0 placeholder is "--"
+rows = run('0:hud', 10, {'SP_TEMPS': '1', 'SIM_TEMPS': 'warm', 'SP_TX': '1'})
+ev = [s for t, s in rows if 'temperature screen' in s]
+lg = [s for t, s in rows if 'bitmap HUD: temperatures coolant' in s]
+check(ev and 'NOT' not in ev[0], 'temperature screen shown: %s' % ev[:1])
+vals = [int(re.search(r'coolant (-?\d+)', s).group(1)) for s in lg]
+check(len(vals) >= 3 and vals[-1] > vals[0] > 0, 'coolant followed: %s' % vals)
+check(not any('rpm ' in s and 'pictures' in s and 'temperatures' not in s for t, s in rows), 'no rev pictures on the temperature screen')
+rows = run('0:hud', 6, {'SP_TEMPS': '1', 'SIM_TEMPS': 'zero'})
+ev = [s for t, s in rows if 'temperature screen' in s]
+check(ev and 'coolant 90 oil -999' in ev[0], 'oil 0 beside a warm coolant shown as unknown: %s' % ev[:1])
+rows = run('0:hud', 6, {'SP_TEMPS': '1'})
+ev = [s for t, s in rows if 'temperature screen' in s]
+check(ev and 'coolant -999 oil -999' in ev[0], 'no temperatures: dashes: %s' % ev[:1])
+
 print('sim scenarios: %d checks, %d failed' % (checks, fails))
 sys.exit(1 if fails else 0)

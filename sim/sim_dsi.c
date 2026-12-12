@@ -630,6 +630,14 @@ static void *car(void *arg)
                 snprintf(b, sizeof b, "mode %d\nmode35up -1\ngear %d\nshift 0\nnav %d\npwf 4\nspeed %d\n",
                          t / 15000 % 2 ? 5 : 4, !strcmp(st, "gear0") ? 0 : gear + 4, nav, !strcmp(st, "stop") ? 0 : 20 + gear * 15);
                 fputs(b, f);
+                if (getenv("SIM_TEMPS")) { /* SIM_TEMPS=warm: coolant 60 -> 95 and oil 50 -> 112, 1 C a second;
+                                              =zero: the oil-0 placeholder beside a warm coolant (Gauge App c3742f9) */
+                    int s2 = t / 1000;
+                    if (!strcmp(getenv("SIM_TEMPS"), "zero"))
+                        fprintf(f, "coolant 90\noil 0\n");
+                    else
+                        fprintf(f, "coolant %d\noil %d\n", 60 + s2 > 95 ? 95 : 60 + s2, 50 + s2 > 112 ? 112 : 50 + s2);
+                }
                 fclose(f);
             }
         }

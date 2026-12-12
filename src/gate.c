@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "gate.h"
 
-static const char *const k_names[SL_PROPS] = { "mode", "mode35up", "gear", "shift", "nav", "pwf", "speed" };
+static const char *const k_names[SL_PROPS] = { "mode", "mode35up", "gear", "shift", "nav", "pwf", "speed", "coolant", "oil" };
 
 static int is_digit(char c) { return c >= '0' && c <= '9'; }
 
@@ -53,7 +53,7 @@ void sl_car_parse(struct sl_car *c, const char *text)
     const char *p = text;
     int i, len, v;
     for (i = 0; i < SL_PROPS; i++)
-        c->v[i] = -1;
+        c->v[i] = i >= 7 ? SL_TEMP_NONE : -1;
     while (p && *p) {
         i = which(p, &len);
         if (i >= 0) {

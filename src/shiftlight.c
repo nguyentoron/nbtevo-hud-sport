@@ -2275,6 +2275,22 @@ static int bmp_style(void)
     return MH_STYLE_M;
 }
 
+/* the temperature screen chosen (sport-temps: on; written by the iDrive menu "HUD: Nhiet do dau/nuoc" or
+   chon-giao-dien.bat; SP_TEMPS=1 overrides) */
+static int bmp_temps_on(void)
+{
+    char pp[200], bb[8];
+    const char *e = getenv("SP_TEMPS");
+    if (e && *e)
+        return e[0] == '1';
+    snprintf(pp, sizeof pp, "%s/sport-temps", g_dir);
+    return read_small(pp, bb, sizeof bb) > 1 && bb[0] == 'o' && bb[1] == 'n';
+}
+
+/* a usable temperature from the car file: -40..200 C, else none; an oil 0 next to a warm coolant is the placeholder
+   MGD4096's Gauge App saw at the start (its commit c3742f9) */
+static int temp_ok(int t) { return t >= -40 && t <= 200 ? t : SL_TEMP_NONE; }
+
 static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
 {
     struct sp_cfg K;
@@ -2310,7 +2326,7 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
     int was_moving = 1;
     int l_gcode = -2, tseen = 0, hyst = (int)env_num("SP_HYST", 60, 0, 200);
     u32 gseen = 0;
-    int style = bmp_style();
+    int style = bmp_style(), temps = bmp_temps_on(), temps_shown = 0, d_cool = SL_TEMP_NONE - 1, d_oil = SL_TEMP_NONE - 1;
 
     sp_read_cfg(&K);
     svc_read(cfg);
@@ -2436,6 +2452,14 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                 mode_txt = sp_mode_text(&K, mode_v);
             }
             {
+                int tn = bmp_temps_on();
+                if (tn != temps) {
+                    temps = tn;
+                    snprintf(b, sizeof b, "bitmap HUD: screen %s", temps ? "temperatures" : "revs");
+                    svc_event(b);
+                }
+            }
+            {
                 int st = bmp_style();
                 if (st != style) { /* a new style chosen: the next picture is the new one (it replaces the old) */
                     style = st;
@@ -2528,6 +2552,48 @@ static int sp_session_bmp(struct svc_cfg *cfg, int dev, u32 *changes)
                  (rpm > d_lit ? rpm - d_lit : d_lit - rpm) < hyst)
             lit = d_lit; /* hysteresis: idle revs wobbling across an 80-rpm step no longer send a new picture 3 times a
                             second (MOST and NBT load for nothing); a real change of >= SP_HYST rpm (60) still does */
+        if (temps) { /* the oil and coolant screen instead of the revs: a new picture when a value changes by 1 C */
+            int cool = temp_ok(cfg->car.v[7]), oil = temp_ok(cfg->car.v[8]);
+            if (oil == 0 && cool > 40)
+                oil = SL_TEMP_NONE;
+            if (!temps_shown || cool != d_cool || oil != d_oil) {
+                int bx = 0, by = 0, op;
+                u32 ts = now_us();
+                mh_temps(&g_bmp, cool, oil);
+                if (!nocrop && bmp_crop(&g_bmp, &crop, &bx, &by)) {
+                    g_bmp_x = bx, g_bmp_y = by;
+                    op = hud_bitmap_try(H, &crop, 1000, &bytes);
+                } else
+                    op = hud_bitmap_try(H, &g_bmp, 1000, &bytes);
+                g_bmp_x = g_bmp_y = 0;
+                if (op == HUD_OP_RESULTACK && sync_on)
+                    (void)hud_drawn(H);
+                sends++;
+                if (op == HUD_OP_RESULTACK)
+                    oks++;
+                if (!temps_shown || (d_cool <= SL_TEMP_NONE) != (cool <= SL_TEMP_NONE) || (d_oil <= SL_TEMP_NONE) != (oil <= SL_TEMP_NONE)) {
+                    snprintf(b, sizeof b, "bitmap HUD: temperature screen coolant %d oil %d C (raw %d %d), %u bytes, %u ms, %s", cool,
+                             oil, cfg->car.v[7], cfg->car.v[8], bytes, (now_us() - ts) / 1000u,
+                             op == HUD_OP_RESULTACK ? "accepted" : "NOT accepted");
+                    svc_event(b);
+                }
+                d_cool = cool, d_oil = oil, temps_shown = 1;
+                (*changes)++;
+            }
+            if (log_s && now - t_log >= log_s * 1000000u) {
+                t_log = now;
+                snprintf(b, sizeof b, "bitmap HUD: temperatures coolant %d oil %d C (car %d %d); %u pictures (%u accepted), last %u bytes",
+                         cool, oil, cfg->car.v[7], cfg->car.v[8], sends, oks, bytes);
+                svc_log(b);
+            }
+            usleep(20000);
+            continue;
+        }
+        if (temps_shown) { /* back to the revs */
+            temps_shown = 0;
+            d_lit = -1;
+            d_cool = d_oil = SL_TEMP_NONE - 1;
+        }
         { /* the tyre screen (sport-tyres: off | stop (default) | always): asked every 5 s, shown when stopped 5 s */
             int tp[4], tt[4], j, any = 0, spd = demo ? 0 : cfg->car.v[6], want;
             if (K.tyre_mode && g_veh && now - t_tyre_ask >= 5000000u) {

@@ -361,19 +361,23 @@ __attribute__((unused)) bool onManual(void *, const bmw::Parcel &) {
   return true;
 }
 
-// which screen: the sport HUD or the tyres (SLP_DIR/sport-tyres: off | always; none = the tyres only while stopped)
-int g_scr;  // 0 rev, 1 tyres
+// which screen: the sport HUD, the tyres or the oil and coolant temperatures (SLP_DIR/sport-tyres: off | always, none =
+// the tyres only while stopped; SLP_DIR/sport-temps: on | off)
+int g_scr;  // 0 rev, 1 tyres, 2 temperatures
 void showScr() {
   g_app->updateModel(SLP_MODEL_SCR_REV, g_scr == 0);
   g_app->updateModel(SLP_MODEL_SCR_TYRE, g_scr == 1);
+  g_app->updateModel(SLP_MODEL_SCR_TEMP, g_scr == 2);
 }
 void setScr(int k) {
   char p[160];
   g_scr = k;
   dirFile(p, sizeof p, "sport-tyres");
-  writeText(p, k ? "always\n" : "off\n", k ? 7 : 4);
+  writeText(p, k == 1 ? "always\n" : "off\n", k == 1 ? 7 : 4);
+  dirFile(p, sizeof p, "sport-temps");
+  writeText(p, k == 2 ? "on\n" : "off\n", k == 2 ? 3 : 4);
   showScr();
-  logLine(k ? "menu: HUD screen = tyres" : "menu: HUD screen = revs");
+  logLine(k == 2 ? "menu: HUD screen = temperatures" : k ? "menu: HUD screen = tyres" : "menu: HUD screen = revs");
 }
 bool onScrRev(void *, const bmw::Parcel &) {
   setScr(0);
@@ -383,8 +387,20 @@ bool onScrTyre(void *, const bmw::Parcel &) {
   setScr(1);
   return true;
 }
+bool onScrTemp(void *, const bmw::Parcel &) {
+  setScr(2);
+  return true;
+}
 int readScr() {
   char p[160], b[8];
+  dirFile(p, sizeof p, "sport-temps");
+  int ft = open(p, O_RDONLY);
+  if (ft >= 0) {
+    long m = read(ft, b, sizeof b);
+    close(ft);
+    if (m > 1 && b[0] == 'o' && b[1] == 'n')
+      return 2;
+  }
   dirFile(p, sizeof p, "sport-tyres");
   int fd = open(p, O_RDONLY);
   if (fd < 0)
@@ -448,9 +464,11 @@ typedef void (*PostFn)(bmw::PluginApp *, void *runnable, unsigned delayMs);
 typedef void (*CdsFn)(bmw::PluginApp *, bmw::BasicString<char> &, unsigned, const bmw::CdsDelegate &);
 PostFn g_post;
 CdsFn g_cds;
-int g_car[7] = { -1, -1, -1, -1, -1, -1, -1 };  // raw values of kCarProps
-const char *const kCarProps[7] = { "driving.mode", "driving.mode35up", "driving.gear", "driving.shiftIndicator",
-                                   "navigation.guidanceStatus", "vehicle.statePWF", "driving.speedActual" };
+int g_car[9] = { -1, -1, -1, -1, -1, -1, -1, -999, -999 };  // raw values of kCarProps; 7 coolant, 8 oil (C, -999 none)
+const int kNProps = 8;
+const char *const kCarProps[8] = { "driving.mode", "driving.mode35up", "driving.gear", "driving.shiftIndicator",
+                                   "navigation.guidanceStatus", "vehicle.statePWF", "driving.speedActual",
+                                   "engine.temperature" };
 
 void *frameworkSym(const char *name) {
   static const char *const libs[2] = { "libAppFramework.A.so", "libCoreFramework.A.so" };
@@ -464,9 +482,9 @@ void *frameworkSym(const char *name) {
 }
 
 void writeCar() {
-  char b[160];
-  int n = snprintf(b, sizeof b, "mode %d\nmode35up %d\ngear %d\nshift %d\nnav %d\npwf %d\nspeed %d\n", g_car[0], g_car[1],
-                   g_car[2], g_car[3], g_car[4], g_car[5], g_car[6]);
+  char b[200];
+  int n = snprintf(b, sizeof b, "mode %d\nmode35up %d\ngear %d\nshift %d\nnav %d\npwf %d\nspeed %d\ncoolant %d\noil %d\n", g_car[0],
+                   g_car[1], g_car[2], g_car[3], g_car[4], g_car[5], g_car[6], g_car[7], g_car[8]);
   writeText(SLP_CAR, b, n);
 }
 
@@ -523,6 +541,32 @@ bool onCar(int i, const bmw::BasicString<unsigned short> &value) {
       return true;
     char b[240];
     snprintf(b, sizeof b, "car: %s = %d ('%s')", kCarProps[i], v, t);
+    logLine(b);
+  }
+  return true;
+}
+// engine.temperature: {"temperature":{"engine":94,"oil":111}} (C; MGD4096's Gauge App reads it on NBT Evo / EntryNav2;
+// "engine" taken as the coolant, to be checked against the cluster). The first raw texts go to the log.
+bool onTemp(void *, const bmw::BasicString<unsigned short> &value) {
+  char t[160];
+  int n = 0;
+  const unsigned short *p = value.m_data;
+  while (p && p[n] && n < (int)sizeof t - 1) {
+    t[n] = p[n] < 0x80 && p[n] >= 0x20 ? (char)p[n] : '?';
+    n++;
+  }
+  t[n] = 0;
+  int c = intIn(t, "\"engine\"", -999), o = intIn(t, "\"oil\"", -999);
+  if (c == g_car[7] && o == g_car[8])
+    return true;
+  g_car[7] = c;
+  g_car[8] = o;
+  writeCar();
+  static int logged;
+  if (logged < 8) {
+    logged++;
+    char b[240];
+    snprintf(b, sizeof b, "car: engine.temperature coolant %d oil %d ('%s')", c, o, t);
     logLine(b);
   }
   return true;
@@ -641,16 +685,16 @@ CarRunnable g_carRunnable;
 void runnableNoop(void *) {}
 void runnableRun(void *) {  // on the app thread, kCdsDelayMs after onInit
   typedef bool (*Stub)(void *, const bmw::BasicString<unsigned short> &);
-  static const Stub stubs[7] = { onMode, onMode35, onGear, onShift, onNav, onPwf, onSpeed };
-  for (int i = 0; i < 7; i++) {
+  static const Stub stubs[8] = { onMode, onMode35, onGear, onShift, onNav, onPwf, onSpeed, onTemp };
+  for (int i = 0; i < kNProps; i++) {
     bmw::BasicString<char> prop(kCarProps[i]);
     bmw::CdsDelegate d;
     d.object = g_app;
     d.stub = stubs[i];
     g_cds(g_app, prop, 0, d);
   }
-  logLine("car data: driving.mode, .mode35up, .gear, .shiftIndicator, .speedActual, navigation.guidanceStatus, vehicle.statePWF "
-          "registered");
+  logLine("car data: driving.mode, .mode35up, .gear, .shiftIndicator, .speedActual, navigation.guidanceStatus, vehicle.statePWF, "
+          "engine.temperature registered");
   static const Stub xstubs[SLP_NX] = { onX0, onX1, onX2, onX3, onX4, onX5, onX6, onX7, onX8, onX9, onX10, onX11 };
   loadExtraNames();
   writeExtra();
@@ -743,6 +787,7 @@ bool appOnInit(bmw::PluginApp *self) {
     addAction(self, SLP_ACT_RPM0 + k, rpm[k]);
   addAction(self, SLP_ACT_SCR_REV, onScrRev);
   addAction(self, SLP_ACT_SCR_TYRE, onScrTyre);
+  addAction(self, SLP_ACT_SCR_TEMP, onScrTemp);
   addAction(self, SLP_ACT_STY_M, onStyM);
   addAction(self, SLP_ACT_STY_CURVE, onStyCurve);
   bool ok = self->onInit();  // non-virtual call = the base implementation

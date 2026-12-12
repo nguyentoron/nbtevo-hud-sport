@@ -592,3 +592,21 @@ lzma, LZSS, LZ4, LZF), 000025A6 002.117.055 (main MCU program, plain Thumb, file
   ~80 rows). tx 1 took ~320–336 ms whatever the size in the sizes measured so far, which were smaller; whether a
   7 KB picture keeps that is to be read from the log ("sent ... ms avg"). With tx 0 it would be ~1.1 s a picture:
   the curve style is for tx 1 only.
+
+## 2026-12-12 — the oil and coolant screen (choosable)
+
+- From the owner's photo: OIL (50..150 C) and COOLANT (50..130 C), each a label, the value, a bar red up to the value
+  with a pointer, pale beyond and orange/red at the hot end (8-px steps: ~5.3 KB a picture), the scale under it; the
+  value red from 130 C oil / 115 C coolant; "--" and an empty bar when unknown. `mh_temps()`; preview
+  docs/hud-temps.png.
+- Source: CDS `engine.temperature`, `{"temperature":{"engine":19,"oil":18}}` (MGD4096's Gauge App for NBT Evo /
+  EntryNav2 reads it; "engine" is taken as the coolant there too, marked "compare with the cluster"). The plugin
+  subscribes it, logs the first 8 raw texts, and writes `coolant` / `oil` lines (-999 none) to the car file.
+  An oil 0 beside a coolant above 40 C is treated as unknown (the placeholder Gauge App saw, its commit c3742f9).
+- Chosen by `sport-temps` (on / off): the iDrive radio "HUD: Nhiet do dau/nuoc" (action 29, model 59; needs
+  cai-menu-giao-dien.bat) or chon-giao-dien.bat option 3. While on, no rev pictures; a new picture when a value moves
+  by 1 C.
+- SIMULATOR ONLY (scenarios 5): shown, follows a warming engine, oil-0 placeholder and no data give dashes.
+- NOT YET ON THE CAR: whether this F80's NBT publishes engine.temperature to a plugin at all, and whether "engine" is
+  the coolant. The plugin log ("car: engine.temperature coolant .. oil .. ('raw')") and events.log ("temperature
+  screen coolant .. oil ..") will say; compare with the iDrive or cluster reading.

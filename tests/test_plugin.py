@@ -52,7 +52,7 @@ def main(xml_path, manifest_path, ids_path, cpp_path):
     check(len(comp_ids) == len(set(comp_ids)), "component ids are unique")
 
     # the plugin registers exactly the raActions
-    want = {ids["SLP_ACT_ON"], ids["SLP_ACT_SPORT"], ids["SLP_ACT_SCR_REV"], ids["SLP_ACT_SCR_TYRE"], ids["SLP_ACT_STY_M"], ids["SLP_ACT_STY_CURVE"]} | {ids["SLP_ACT_RPM0"] + k for k in range(ids["SLP_RPM_N"])}
+    want = {ids["SLP_ACT_ON"], ids["SLP_ACT_SPORT"], ids["SLP_ACT_SCR_REV"], ids["SLP_ACT_SCR_TYRE"], ids["SLP_ACT_STY_M"], ids["SLP_ACT_STY_CURVE"], ids["SLP_ACT_SCR_TEMP"]} | {ids["SLP_ACT_RPM0"] + k for k in range(ids["SLP_RPM_N"])}
     check(ra == want, f"raActions in the XML {sorted(ra)} = handled by the plugin {sorted(want)}")
     for name in ("SLP_ACT_ON", "SLP_ACT_SPORT", "SLP_ACT_RPM0"):
         check(re.search(r"addAction\(self, " + name + r"\b", cpp) is not None, f"slplugin.cpp registers {name}")
@@ -61,7 +61,7 @@ def main(xml_path, manifest_path, ids_path, cpp_path):
     for name in ("SLP_MODEL_ON", "SLP_MODEL_SPORT"):
         check(models.get(ids[name]) == "raBoolModel", f"{name} {ids[name]} is a raBoolModel in the XML")
         check(re.search(r"updateModel\(" + name + r"\b", cpp) is not None, f"slplugin.cpp updates {name}")
-    for name in ("SLP_MODEL_STY_M", "SLP_MODEL_STY_CURVE"):
+    for name in ("SLP_MODEL_STY_M", "SLP_MODEL_STY_CURVE", "SLP_MODEL_SCR_TEMP"):
         check(models.get(ids[name]) == "raBoolModel", f"{name} {ids[name]} is a raBoolModel in the XML")
         check(re.search(r"updateModel\(" + name + r"\b", cpp) is not None, f"slplugin.cpp updates {name}")
     check(hmi.get(ids["SLP_ACT_POINT"]) == 200, "the Shift point row opens state 200")

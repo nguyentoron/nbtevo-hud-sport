@@ -18,6 +18,7 @@
       <raAction id="26" />
       <raAction id="27" />
       <raAction id="28" />
+      <raAction id="29" />
       <raAction id="31" />
       <raAction id="32" />
       <raAction id="33" />
@@ -33,6 +34,7 @@
       <raBoolModel id="56" />
       <raBoolModel id="57" />
       <raBoolModel id="58" />
+      <raBoolModel id="59" />
       <raBoolModel id="61" />
       <raBoolModel id="62" />
       <raBoolModel id="63" />
@@ -49,6 +51,7 @@
           <checkbox id="153" action="23" model="53" text="Only in SPORT and SPORT+" />
           <radiobutton id="155" action="25" model="55" text="HUD: Vong tua" />
           <radiobutton id="156" action="26" model="56" text="HUD: Ap suat lop" />
+          <radiobutton id="159" action="29" model="59" text="HUD: Nhiet do dau/nuoc" />
           <radiobutton id="157" action="27" model="57" text="Giao dien: M" />
           <radiobutton id="158" action="28" model="58" text="Giao dien: Duong cong" />
         </components>

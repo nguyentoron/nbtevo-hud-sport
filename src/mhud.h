@@ -10,6 +10,8 @@
 #define MH_SHIFT 7200
 /* the HUD styles (sport-style: m | curve), chosen in the iDrive menu or by chon-giao-dien.bat */
 enum { MH_STYLE_M, MH_STYLE_CURVE, MH_STYLE_N };
+/* the oil and coolant screen; C, < -99 unknown */
+void mh_temps(struct bmp *b, int coolant, int oil);
 void mh_curve(struct bmp *b, int rpm, char gear, const char *mode);
 void mh_frame(struct bmp *b, int rpm, char gear, const char *mode);
 /* part 1: all but the lit band; part 2: the lit band only (two layers: 19 static, 20 the band) */

@@ -11,12 +11,14 @@
 #define SL_GATE_H
 
 #define SL_MAP_MAX 12
-#define SL_PROPS 7 /* mode, mode35up, gear, shift, nav, pwf, speed */
+#define SL_PROPS 9 /* mode, mode35up, gear, shift, nav, pwf, speed, coolant, oil */
+#define SL_TEMP_NONE (-999) /* coolant / oil not known (a temperature may be -1) */
 
 struct sl_car {
     int v[SL_PROPS]; /* 0 driving.mode, 1 driving.mode35up, 2 driving.gear, 3 driving.shiftIndicator,
                         4 navigation.guidanceStatus, 5 vehicle.statePWF, 6 driving.speedActual (km/h, the sport
-                        HUD's gear); -1 unknown */
+                        HUD's gear); -1 unknown. 7 coolant, 8 oil (C, engine.temperature "engine" and "oil";
+                        SL_TEMP_NONE unknown) */
 };
 
 struct sl_map {
